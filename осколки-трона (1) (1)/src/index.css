@@ -1,0 +1,42 @@
+@import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600;700&family=Crimson+Text:ital,wght@0,400;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap');
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Crimson Text", "Georgia", serif;
+  --font-serif: "Crimson Text", "Georgia", serif;
+  --font-display: "Cinzel", "Times New Roman", serif;
+  --font-mono: "JetBrains Mono", "Courier New", monospace;
+  
+  --color-gold: #C9A84C;
+  --color-gold-light: #E8D5A3;
+  --color-gold-dark: #7A5C1E;
+  --color-ink: #1A1208;
+  --color-ink-light: #2D1E0E;
+  --color-parchment: #F4EDD8;
+  --color-parchment-dark: #E8D9B8;
+  --color-parchment-darker: #D4BF96;
+}
+
+body {
+  background: var(--color-ink);
+  color: var(--color-parchment);
+  font-family: var(--font-sans);
+  min-height: 100vh;
+}
+
+/* Custom scrollbars matching medieval look */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #1A1208;
+}
+::-webkit-scrollbar-thumb {
+  background: #7A5C1E;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #C9A84C;
+}
+

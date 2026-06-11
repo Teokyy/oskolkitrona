@@ -1,0 +1,6 @@
+{
+  "name": "Осколки Трона",
+  "description": "Интерактивный кабинет ролевой игры «Осколки Трона — Совет Эрландии» с синхронизацией в реальном времени.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
