@@ -783,10 +783,10 @@ export default function App() {
       });
 
       const data = await res.json();
-      if (data && data.chronicles) {
+      if (data && data.chroniclesText) {
         const updatedState = {
           ...gameState,
-          compiledChronicles: data.chronicles,
+          compiledChronicles: data.chroniclesText,
         };
 
         const spenderText = me.faction === "master"
@@ -815,7 +815,7 @@ export default function App() {
           unlockAchievement("archivus");
         } catch (e) {}
       } else {
-        addToast("Архивы пусты или ИИ-писец занят переводами.", "error");
+        addToast("Не удалось собрать летопись из доступных записей.", "error");
       }
     } catch (err) {
       console.error(err);
@@ -1069,7 +1069,7 @@ export default function App() {
       const data = await res.json();
       if (data && data.beautifiedText) {
         setLetterText(data.beautifiedText);
-        addToast("✨ Слог послания успешно облагорожен!", "success");
+        addToast("✨ Шаблон письма применён!", "success");
         unlockAchievement("beautify");
       }
     } catch (err) {
@@ -1085,7 +1085,7 @@ export default function App() {
     if (isBeautifying) return;
 
     setIsBeautifying(true);
-    addToast("🔮 ИИ-советник расписывает коварность вашего заговора...", "info");
+    addToast("🔮 Оформляем текст тайного действия...", "info");
 
     try {
       const res = await fetch("/api/beautify", {
@@ -1101,7 +1101,7 @@ export default function App() {
       const data = await res.json();
       if (data && data.beautifiedText) {
         setSecretActionDetails(data.beautifiedText);
-        addToast("✨ Коварный замысел оформлен безупречным слогом!", "success");
+        addToast("✨ Шаблон тайного действия применён!", "success");
         unlockAchievement("beautify");
       }
     } catch (err) {
@@ -1255,7 +1255,7 @@ export default function App() {
 
   const handleGenerateCrisisAI = async () => {
     setIsGeneratingCrisis(true);
-    addToast("🔮 ИИ-Ведущий связывается со звездами для начертания беды...", "info");
+    addToast("🔮 Выбираем кризис из готового набора...", "info");
     try {
       const res = await fetch("/api/ai-gm/generate-crisis", {
         method: "POST",
@@ -1265,7 +1265,7 @@ export default function App() {
       const data = await res.json();
       if (data && data.crisis) {
         setCrisisBody(data.crisis);
-        addToast("🔮 Звезды нашептали новую беду! Текст помещен в черновик.", "success");
+        addToast("🔮 Готовый кризис помещён в черновик.", "success");
       } else {
         addToast("Не удалось сгенерировать беду.", "error");
       }
@@ -1279,7 +1279,7 @@ export default function App() {
 
   const triggerAIGMAutopilot = async () => {
     setIsAIGMLoading(true);
-    addToast("🏛️ ИИ-Ведущий анализирует Совет и вершит судьбу королевства...", "info");
+    addToast("🏛️ Мастер переводит Совет в следующую фазу...", "info");
     try {
       const res = await fetch("/api/ai-gm/take-turn", {
         method: "POST",
@@ -1291,10 +1291,10 @@ export default function App() {
       }
       const nextState = await res.json();
       setGameState(nextState);
-      addToast("🔮 Ход успешно завершен силами ИИ-Ведущего!", "success");
+      addToast("🔮 Ход переведён по календарю; решения по предложениям и интригам принимает мастер.", "success");
     } catch (err: any) {
       console.error("Failed AI GM Autopilot", err);
-      addToast(`Не удалось завершить ход ИИ: ${err.message || "Ошибка ИИ"}`, "error");
+      addToast(`Не удалось перевести Совет в следующую фазу: ${err.message || "Ошибка ИИ"}`, "error");
     } finally {
       setIsAIGMLoading(false);
     }
@@ -1315,7 +1315,7 @@ export default function App() {
     if (isModerating) return;
 
     setIsModerating(true);
-    addToast("🔮 Инквизиционный ИИ-цензор проверяет священное содержание...", "info");
+    addToast("🔮 Проверяем, что письмо заполнено...", "info");
 
     try {
       const fromF = FACTIONS[me.faction];
@@ -1553,7 +1553,7 @@ export default function App() {
     if (isModerating) return;
 
     setIsModerating(true);
-    addToast("🔮 Инквизиционный ИИ-цензор проверяет коварство планов...", "info");
+    addToast("🔮 Подготавливаем тайное действие...", "info");
 
     try {
       const fromF = FACTIONS[me.faction];
@@ -3343,7 +3343,7 @@ export default function App() {
                                 </>
                               ) : (
                                 <>
-                                  <span>🔮</span> Писарь: Облагородить слог
+                                  <span>🔮</span> Письмо: оформить шаблоном
                                 </>
                               )}
                             </button>
@@ -4344,7 +4344,7 @@ export default function App() {
                         {/* Footer info card */}
                         <div className="bg-amber-950/10 border border-amber-500/10 p-3 mt-4 rounded text-center">
                           <p className="text-[10px] text-parchment-dark/70 font-sans leading-relaxed">
-                            💡 <span className="font-semibold text-gold-light">Рекомендация Доверенных Юристов</span>: Перед тем как нажать "Запечатать Сургучом" или "Запустить слух", воспользуйтесь кнопкой <span className="text-gold font-bold">⚖️ Проверить у юристов</span> прямо под черновиком. Наши ИИ-писцы расшифруют подозрительные мотивы на соответствие этим 5 Статутам.
+                            💡 <span className="font-semibold text-gold-light">Рекомендация Доверенных Юристов</span>: Перед тем как нажать "Запечатать Сургучом" или "Запустить слух", воспользуйтесь кнопкой <span className="text-gold font-bold">⚖️ Проверить у юристов</span> прямо под черновиком. Наши Автоматической юридической проверки нет; спорные случаи разбирает мастер игры на соответствие этим 5 Статутам.
                           </p>
                         </div>
                       </div>
@@ -4520,7 +4520,7 @@ export default function App() {
                               Каллиграф трудится...
                             </span>
                           ) : me.faction === "master" ? (
-                            "✍️ Сложить Летопись ИИ (Бесплатно)"
+                            "✍️ Составить открытую летопись"
                           ) : (
                             "✍️ Нанять Летописца Канцелярии (40 💰)"
                           )}
@@ -5156,7 +5156,7 @@ export default function App() {
                             disabled={isGeneratingCrisis}
                             className="bg-gold-dark/20 hover:bg-gold/30 border border-gold/30 text-gold-light text-[11px] font-display uppercase tracking-wider py-1 px-2.5 rounded cursor-pointer disabled:opacity-50"
                           >
-                            {isGeneratingCrisis ? "🔮 Думаем..." : "🔮 Сгенерировать ИИ"}
+                            {isGeneratingCrisis ? "🎲 Выбираем..." : "🎲 Выбрать кризис"}
                           </button>
                           {gameState.crisis && (
                             <button
@@ -5473,7 +5473,7 @@ export default function App() {
                             </>
                           ) : (
                             <>
-                              <span>🔮</span> Писарь: Составить план
+                              <span>🔮</span> Действие: оформить шаблоном
                             </>
                           )}
                         </button>
