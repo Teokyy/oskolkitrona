@@ -92,14 +92,14 @@ const ACHIEVEMENTS = [
     id: "beautify",
     title: "Высший слог",
     desc: "Ваш придворный писарь облагородил черновик до небывалого блеска.",
-    hint: "Воспользуйтесь силой ИИ-Писаря при составлении депеши.",
+    hint: "Составьте депешу по шаблону и проверьте её перед отправкой.",
     emoji: "🔮"
   },
   {
     id: "censor_pass",
     title: "Милость цензора",
     desc: "Инквизитор не нашёл ереси или нелепости в вашем послании.",
-    hint: "Успешно отправьте письмо, прошедшее ИИ-цензуру.",
+    hint: "Успешно отправьте дипломатическое письмо.",
     emoji: "🛡️"
   },
   {
@@ -134,7 +134,7 @@ const ACHIEVEMENTS = [
     id: "inquisition_wrath",
     title: "Гнев Инквизиции",
     desc: "Ваше письмо признано ересью, а интрига раскрыта. Какая досада!",
-    hint: "Получите штраф от ИИ-Инквизитора за неадекватный план или депешу.",
+    hint: "Получите решение мастера по спорному плану или депеше.",
     emoji: "⚡"
   },
   {
@@ -271,14 +271,14 @@ export default function App() {
       actionText: "Далее"
     },
     {
-      title: "✉️ Дипломатические Письма & ИИ-Писарь",
-      desc: "Во вкладке 'Письма' можно тайно писать послания другим фракциям. Примените ИИ-Писаря 🔮, написав черновик — он мгновенно обратит его в высокопарный средневековый дипломатический слог!",
+      title: "✉️ Дипломатические письма",
+      desc: "Во вкладке «Письма» можно отправлять послания другим фракциям. Шаблон поможет оформить обращение и подпись; содержание и тон выбираете вы.",
       highlight: "letters",
       actionText: "Далее"
     },
     {
-      title: "🛡️ ИИ-Инквизитор: Против бреда и ООС",
-      desc: "Берегитесь Игры без Мастера! Наш круглосуточный ИИ-Инквизитор проверяет все депеши и заговоры Лордов. Если вы напишете откровенный бред, современный сленг ('лол', 'кек', 'чатгпт') или нарушите ролевой дух — Инквизиция перехватит письмо и оштрафует вас на Золото и Влияние!",
+      title: "🛡️ Проверка правил мастером",
+      desc: "Автоматической проверки писем и заговоров нет. Спорные случаи, нарушения правил и возможные штрафы разбирает мастер.",
       highlight: "inquisition",
       actionText: "Далее"
     },
@@ -1012,7 +1012,7 @@ export default function App() {
           unlockAchievement("inquisition_wrath");
         } catch (e) {}
       } else {
-        addToast("Ищейки вернулись ни с чем. ИИ-Инквизитор молчит.", "error");
+        addToast("Ищейки вернулись ни с чем. Для проверки слуха обратитесь к мастеру.", "error");
       }
     } catch (err) {
       console.error(err);
@@ -1294,7 +1294,7 @@ export default function App() {
       addToast("🔮 Ход переведён по календарю; решения по предложениям и интригам принимает мастер.", "success");
     } catch (err: any) {
       console.error("Failed AI GM Autopilot", err);
-      addToast(`Не удалось перевести Совет в следующую фазу: ${err.message || "Ошибка ИИ"}`, "error");
+      addToast(`Не удалось перевести Совет в следующую фазу: ${err.message || "ошибка сервера"}`, "error");
     } finally {
       setIsAIGMLoading(false);
     }
@@ -1345,7 +1345,7 @@ export default function App() {
             gold: pd.gold - goldDeducted,
             influence: pd.influence - influenceDeducted,
           };
-          feedbackLog = `ИИ Инквизиции оштрафовал ${pd.name} на ${goldDeducted} золота и ${influenceDeducted} влияния!`;
+          feedbackLog = `Мастер назначил штраф игроку ${pd.name}: ${goldDeducted} золота и ${influenceDeducted} влияния.`;
         }
 
         const newLog = logEvent(`⚠️ [Перехват инквизиции] Письмо от фракции ${fromF ? fromF.name : me.faction} признано ересью: "${audit.feedback || "Безумный лепет"}" ${feedbackLog}`, gameState.eventLog);
@@ -1582,7 +1582,7 @@ export default function App() {
           actionsLeft: pd.actionsLeft - 1,
         };
 
-        const feedbackLog = `ИИ Инквизиции оштрафовал ${pd.name} на ${goldDeducted} золота и ${influenceDeducted} влияния за абсурдный план заговора!`;
+        const feedbackLog = `Мастер назначил ${pd.name} штраф за план заговора: ${goldDeducted} золота и ${influenceDeducted} влияния.`;
         const newLog = logEvent(`⚠️ [Тайный приговор] Коварный замысел фракции ${fromF ? fromF.name : me.faction} провалился из-за бессмысленности: "${audit.feedback || "Безумный лепет"}" ${feedbackLog}`, gameState.eventLog);
 
         triggerSave({
@@ -2434,7 +2434,7 @@ export default function App() {
                           Королевские Ведомства Лордов-Регентов
                         </h3>
                         <p className="text-[11px] text-parchment-dark/60 font-sans mt-0.5">
-                          Интерактивные отчеты министерств, меняющиеся динамически под действием ИИ соразмерно вашим актам и интригам.
+                          Отчёты министерств обновляются по игровым событиям и решениям мастера.
                         </p>
                       </div>
                     </div>
@@ -2729,7 +2729,7 @@ export default function App() {
                           <div className="flex items-center gap-2 border-b border-purple-500/10 pb-2.5 mb-4">
                             <Sparkles className="w-4 h-4 text-purple-400" />
                             <h3 className="font-display text-xs text-purple-200 tracking-widest uppercase">
-                              Архипелаг Иллюзий: Высекатель Ваших Обликов ИИ
+                              Архипелаг Иллюзий: гербы персонажей
                             </h3>
                           </div>
                           
@@ -2756,7 +2756,7 @@ export default function App() {
                               {/* Status badge */}
                               {gameState.players[me.faction]?.avatarUrl && (
                                 <span className="text-[9px] font-display text-purple-300 bg-purple-950/40 border border-purple-500/20 px-2 py-0.5 rounded mt-2.5 uppercase tracking-wide">
-                                  {gameState.players[me.faction].avatarUrl.startsWith("data:image/svg+xml") ? "🎨 Ручная кузня" : "🔮 Иллюзия ИИ"}
+                                  {gameState.players[me.faction].avatarUrl.startsWith("data:image/svg+xml") ? "🎨 Ручная кузня" : "🎨 Герб"}
                                 </span>
                               )}
                             </div>
@@ -2778,7 +2778,7 @@ export default function App() {
 
                               <div className="flex flex-wrap items-center justify-between gap-3">
                                 <span className="text-[10px] text-parchment-dark/60 italic leading-snug max-w-sm">
-                                  Наш летописец кует облик ИИ. В отсутствие API-ключей автоматически включится древняя шестнадцатибитная кузница гербов!
+                                  Выберите готовый герб или загрузите изображение персонажа.
                                 </span>
                                 
                                 <button
@@ -3939,11 +3939,11 @@ export default function App() {
 
                           <div className="space-y-3 pt-2">
                             {[
-                              { num: "I", phase: "Кризис месяца (Теория бед)", desc: "ИИ-Сюжетный Ведущий объявляет новую катастрофу (порча посевов, бунт на границе, появление чудовищ). Это вредит показателям страны. Игроки читают завязку." },
+                              { num: "I", phase: "Кризис месяца (Теория бед)", desc: "Мастер выбирает новое происшествие из готового набора (порча посевов, бунт на границе, появление чудовищ). Это вредит показателям страны. Игроки читают завязку." },
                               { num: "II", phase: "Дебаты в Палате (Заседание)", desc: "Все игроки открывают общий чат Совета. Обсуждают беду, спорят, выкатывают Декреты на голосование, обвиняют друг друга в бедах и защищают показатели королевства." },
                               { num: "III", phase: "Тайные депеши и Продвижение законов (Письма)", desc: "И лорды погружаются в перегородки. Вы тайно строчите письма другим фракциям. Вы голосуете своим Влиянием «За» или «Против» выдвинутых декретов. Здесь же проводятся тайные заговоры за Очки Действий." },
                               { num: "IV", phase: "Разгул Эпаты (Свободное время)", desc: "Рынки и таверны кипят. Игроки шлют слухи, шантажируют, показывают добытый компромат. Можно сливать секретную информацию широкой публике во вред оппонентам." },
-                              { num: "V", phase: "Финал и Вычисление Судеб (Итоги)", desc: "ИИ Мастер собирает результаты всех заговоров, распределяет голоса, просчитывает изменения ресурсов, обновляет Свод Законов и публикует Летопись Месяца. Начинается новый сезон!" },
+                              { num: "V", phase: "Финал и Вычисление Судеб (Итоги)", desc: "Мастер разбирает заговоры и споры, подводит итоги голосования и обновляет ресурсы. Летопись собирается из публичных записей. Начинается новый сезон!" },
                             ].map((s, idx) => (
                               <div key={idx} className="bg-black/20 border border-gold/5 rounded p-3.5 flex gap-4 text-left">
                                 <span className="font-display text-lg font-bold text-gold/50">{s.num}</span>
@@ -4081,7 +4081,7 @@ export default function App() {
                         <div className="bg-[#120B05] border border-gold/10 rounded-lg p-5 sm:p-6 space-y-4">
                           <h4 className="font-display text-xs text-gold uppercase tracking-widest flex items-center gap-2 border-b border-gold/10 pb-2">
                             <Sparkles className="w-4 h-4 text-gold-light" />
-                            Священная Атмосфера и ИИ-Инквизитор
+                            Священная атмосфера и разбор спорных случаев
                           </h4>
                           <p className="text-sm text-parchment-light/90 leading-relaxed font-sans">
                             «Осколки Трона» — это глубокая словесно-ролевая игра. Мы тщательно храним дух средневековья.
@@ -4093,16 +4093,16 @@ export default function App() {
                                 🚫 Против Бреда и Современного ООС
                               </span>
                               <p className="text-xs text-parchment-dark/80 font-sans leading-relaxed">
-                                Категорически запрещено использовать современную лексику («оффтоп», «лол», «прога», «чатгпт», «сыграем», «нажми кнопку»). Если вы напишете бессмыслицу или нарушите ролевую маску — ваш завет перехватит **ИИ-Инквизитор**. Письмо будет отвергнуто, а Инквизиция оштрафует вас на Золото и Влияние за «ересь и скверну»!
+                                Категорически запрещено использовать современную лексику («оффтоп», «лол», «прога», «чатгпт», «сыграем», «нажми кнопку»). Если вы напишете бессмыслицу или нарушите ролевую маску — ваш завет перехватит **мастер**. Письмо будет отвергнуто, а Инквизиция оштрафует вас на Золото и Влияние за «ересь и скверну»!
                               </p>
                             </div>
 
                             <div className="border border-gold/20 bg-gold-dark/[0.05] rounded p-4 space-y-2">
                               <span className="font-display text-xs font-bold text-gold flex items-center gap-1.5">
-                                🔮 Волшебный ИИ-Писарь Эрландии
+                                ✉️ Шаблон дипломатического письма
                               </span>
                               <p className="text-xs text-parchment-dark/80 font-sans leading-relaxed">
-                                Не умеете красиво писать изысканным стилем? Не проблема! Напишите черновик простыми словами, как в обычном мессенджере (например: *«эй маршал, давай сорвем совет и уберем закон о магах, я помогу тебе казной»*), а затем нажмите фиолетовую иконку волшебства **«ИИ-Писарь»** рядом с полем ввода. Нейросеть мгновенно превратит ваш текст в высокопарную, дипломатическую депешу средневекового Лорда!
+                                Не умеете красиво писать изысканным стилем? Не проблема! Напишите черновик простыми словами, как в обычном мессенджере (например: *«эй маршал, давай сорвем совет и уберем закон о магах, я помогу тебе казной»*), а затем нажмите фиолетовую иконку волшебства **«Шаблон письма»** рядом с полем ввода. Шаблон добавит обращение и подпись. Перед отправкой отредактируйте текст под своего персонажа.
                               </p>
                             </div>
                           </div>
@@ -4708,7 +4708,7 @@ export default function App() {
                         <div className="p-3 bg-red-950/10 border border-red-500/10 rounded flex items-start gap-2">
                           <Shield className="w-4.5 h-4.5 text-amber-500/60 flex-shrink-0 mt-0.5" />
                           <p className="text-[10px] text-parchment-dark/50 leading-relaxed font-sans">
-                            <span className="font-semibold text-gold-light">Регламент Тайны</span>: Все слухи пускаются анонимно. Однако Священная Инквизиция проводит официальный допрос свидетелей и может подтвердить или опровергнуть текст, оставив официальную ИИ-печать.
+                            <span className="font-semibold text-gold-light">Регламент Тайны</span>: Все слухи пускаются анонимно. Однако Священная Инквизиция проводит официальный допрос свидетелей и может подтвердить или опровергнуть текст, оставив официальную отметку мастера.
                           </p>
                         </div>
                       </div>
@@ -4804,7 +4804,7 @@ export default function App() {
                                 {rumor.verdictExplanation && (
                                   <div className="mt-2.5 p-2 bg-black/40 border border-gold/5 rounded space-y-1 text-left">
                                     <span className="text-[9px] text-amber-500/60 font-display block uppercase tracking-wider">
-                                      ☦ Следственная справка Инквизиции (ИИ-Архивариус)
+                                      ☦ Следственная справка Инквизиции (запись мастера)
                                     </span>
                                     <p className="text-[11px] text-parchment/75 font-sans leading-relaxed">
                                       {rumor.verdictExplanation}
