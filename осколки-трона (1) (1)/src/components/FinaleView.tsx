@@ -58,7 +58,7 @@ export default function FinaleView({
     }
   }, [gameState.finale?.content]);
 
-  const handleGenerateAI = async () => {
+  const handlePrepareFinale = async () => {
     setIsGenerating(true);
     setGenerateError("");
     try {
@@ -78,7 +78,7 @@ export default function FinaleView({
       const data = await res.json();
       if (data && data.finaleText) {
         setDraftContent(data.finaleText);
-        addToast("Великий ИИ-архивариус успешно соткал финальную повесть!", "success");
+        addToast("Великий шаблон летописи успешно соткал финальную повесть!", "success");
       } else {
         throw new Error("Хроники пусты. Попробуйте еще раз.");
       }
@@ -93,7 +93,7 @@ export default function FinaleView({
 
   const handlePublishFinale = () => {
     if (!draftContent.trim()) {
-      addToast("Сначала заполните или сгенерируйте текст финала.", "error");
+      addToast("Сначала заполните текст финала или соберите его основу.", "error");
       return;
     }
 
@@ -107,7 +107,7 @@ export default function FinaleView({
           eventLog: updatedLog,
           finale: {
             status: "completed",
-            writtenBy: draftContent.includes("ИИ-летописец") ? "ai" : "master",
+            writtenBy: "master",
             content: draftContent,
           }
         });
@@ -297,13 +297,13 @@ export default function FinaleView({
                 <div className="border-b border-gold/10 pb-4">
                   <h3 className="font-serif text-2xl text-gold tracking-wide">Кабинет Мастера: Написание Финала саги</h3>
                   <p className="text-xs text-parchment-dark/60 mt-1">
-                    Сгенерируйте эпическую развязку через ИИ или напишите её от руки. По завершению опубликуйте манифест.
+                    Соберите основу финала из открытых событий или напишите её от руки. Проверьте текст и опубликуйте манифест.
                   </p>
                 </div>
 
                 <div className="flex flex-wrap gap-3">
                   <button
-                    onClick={handleGenerateAI}
+                    onClick={handlePrepareFinale}
                     disabled={isGenerating}
                     className="flex-1 min-w-[200px] bg-gold border border-gold hover:bg-gold-light text-ink font-display font-medium tracking-wide py-3 px-5 rounded shadow-lg duration-150 flex items-center justify-center gap-2 text-sm disabled:opacity-40"
                   >
@@ -315,7 +315,7 @@ export default function FinaleView({
                     ) : (
                       <>
                         <Sparkles className="w-4 h-4" />
-                        <span>🤖 Сочинить ИИ Финал (Рекомендовано)</span>
+                        <span>🤖 Собрать основу финала</span>
                       </>
                     )}
                   </button>
@@ -332,7 +332,7 @@ export default function FinaleView({
 
                 {generateError && (
                   <div className="text-red-400 bg-red-950/20 border border-red-900/50 p-3 rounded text-xs select-text">
-                    ⚠️ Ошибка компиляции ИИ: {generateError}
+                    ⚠️ Не удалось собрать основу финала: {generateError}
                   </div>
                 )}
 
@@ -343,7 +343,7 @@ export default function FinaleView({
                   <textarea
                     value={draftContent}
                     onChange={(e) => setDraftContent(e.target.value)}
-                    placeholder="Напишите грандиозное завершение или нажмите кнопку ИИ генератора выше..."
+                    placeholder="Напишите финал или соберите основу из игровых записей выше..."
                     className="w-full h-80 bg-[#120B05]/95 border border-gold/30 rounded p-4 text-parchment placeholder-parchment/30 font-serif leading-relaxed text-base focus:outline-none focus:border-gold focus:ring-1 focus:ring-gold select-text"
                     disabled={isGenerating}
                   />
