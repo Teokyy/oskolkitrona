@@ -7,7 +7,8 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
-const apiKey = process.env.GEMINI_API_KEY || "";
+// Offline edition: gameplay never calls Gemini or any external model.
+const apiKey = "";
 const ai = new GoogleGenAI({
   apiKey: apiKey,
   httpOptions: {
@@ -230,7 +231,7 @@ async function startServer() {
       }
 
       if (!apiKey) {
-        console.warn("GEMINI_API_KEY is not defined. Skipping moderation.");
+        console.info("Offline mode: moderation is left to the game master.");
         return res.json({ approved: true, feedback: "ИИ-цензура временно спит, так как ключ API не настроен.", penaltyGold: 0, penaltyInfluence: 0 });
       }
 
@@ -290,8 +291,15 @@ async function startServer() {
       }
 
       if (!apiKey) {
-        console.warn("GEMINI_API_KEY is not defined. Skipping beautify.");
-        return res.json({ beautifiedText: text });
+        const recipient = String(toFaction || "Совету Эрландии").trim();
+        const sender = String(fromFaction || "Советник").trim();
+        const beautifiedText = `К ${recipient},
+
+${String(text).trim()}
+
+С почтением,
+${sender}.`;
+        return res.json({ beautifiedText });
       }
 
       const prompt = `Ролевая игра по средневековому фэнтези: "Осколки Трона — Совет Эрландии".
@@ -345,11 +353,11 @@ async function startServer() {
       const { text, faction, type } = req.body;
       
       if (!text || !text.trim()) {
-        return res.json({ violated: false, lawName: "", explanation: "", punishmentText: "" });
+        return res.json({ violated: false, lawName: "", explanation: "Автоматическая проверка отключена; спорные случаи решает мастер игры.", punishmentText: "" });
       }
 
       if (!apiKey) {
-        console.warn("GEMINI_API_KEY is not defined. Skipping laws check.");
+        console.info("Offline mode: legal decisions are left to the game master.");
         return res.json({ violated: false, lawName: "", explanation: "", punishmentText: "" });
       }
 
@@ -408,10 +416,16 @@ async function startServer() {
       const { gameState } = req.body;
       
       if (!apiKey) {
-        console.warn("GEMINI_API_KEY is not defined. Skipping crisis generation.");
-        return res.json({ crisis: "Влиятельные купцы Эрландии требуют упорядочить торговые налоги!" });
+        const crises = [
+          "На восточной границе пропали дозорные: в тумане слышен звон незнакомых колоколов.",
+          "В порту Подгавани бастуют грузчики, требуя выплатить задержанное жалованье.",
+          "В королевских амбарах обнаружена порча зерна; города требуют немедленно открыть запасы.",
+          "Среди гильдий распространяется слух о поддельных монетах, и торговля начинает замирать.",
+          "После ночного пожара в архиве исчезли карты приграничных земель и несколько печатей Совета."
+        ];
+        const index = Math.abs(Number(gameState?.currentMonth || 1) - 1) % crises.length;
+        return res.json({ crisis: crises[index] });
       }
-
       const statsText = gameState 
         ? `Казна: ${gameState.kingdomStats?.treasury ?? "норм"}, Стабильность: ${gameState.kingdomStats?.stability ?? "норм"}, Армия: ${gameState.kingdomStats?.military ?? "норм"}, Народное доверие: ${gameState.kingdomStats?.popularTrust ?? "норм"}, Налоги: ${gameState.kingdomStats?.taxes ?? "норм"}, Магия: ${gameState.kingdomStats?.magic ?? "норм"}`
         : "показатели средние";
@@ -453,10 +467,28 @@ async function startServer() {
       }
 
       if (!apiKey) {
-        console.warn("GEMINI_API_KEY is not defined. Cannot run AI GM Autopilot.");
-        return res.status(400).json({ error: "Ключ AI не настроен в AI Studio Settings." });
+        // A no-AI turn only advances the calendar; the human GM resolves proposals and intrigue.
+        const nextState = JSON.parse(JSON.stringify(gameState));
+        const events = Array.isArray(nextState.eventLog) ? [...nextState.eventLog] : [];
+        const phaseCount = 5;
+        const currentPhase = Number.isInteger(nextState.currentPhaseIdx) ? nextState.currentPhaseIdx : 0;
+        if (currentPhase >= phaseCount - 1) {
+          nextState.currentPhaseIdx = 0;
+          nextState.currentMonth = (Number(nextState.currentMonth) || 1) + 1;
+          nextState.currentSeason = Math.floor((nextState.currentMonth - 1) / 3) + 1;
+          for (const player of Object.values(nextState.players || {}) as any[]) {
+            player.actionsLeft = 3;
+          }
+          events.push(`Завершён месяц ${nextState.currentMonth - 1}. Мастер может вручную подвести итоги Совета.`);
+        } else {
+          nextState.currentPhaseIdx = currentPhase + 1;
+          events.push(`Мастер перевёл Совет в следующую фазу (${nextState.currentPhaseIdx + 1}/${phaseCount}).`);
+        }
+        nextState.eventLog = events.slice(-100);
+        currentGameState = nextState;
+        fs.writeFileSync(STATE_FILE, JSON.stringify(currentGameState, null, 2), "utf-8");
+        return res.json(currentGameState);
       }
-
       const prompt = `Ты — Всесильный ИИ-Ведущий (Grand Game Master), плетущий сюжет в настольной ролевой игре "Осколки Трона — Совет Эрландии".
 Твоя цель — обработать текущий цикл игры (ход) и выдать полностью скорректированный, обновленный GameState в формате JSON.
 
@@ -908,7 +940,7 @@ ${JSON.stringify(gameState)}`;
 
       // If key is not configured, directly return procedural SVG fallback
       if (!apiKey) {
-        console.warn("GEMINI_API_KEY is not defined. Using procedural SVG fallback.");
+        console.info("Offline mode: using procedural heraldic avatar.");
         const fallbackSvg = getProceduralPixelArt(cleanFaction, cleanName);
         return res.json({ avatarUrl: fallbackSvg, source: "procedural" });
       }
@@ -966,12 +998,29 @@ ${JSON.stringify(gameState)}`;
       const { eventLog, letters, proposals, secretActions } = req.body;
       
       if (!apiKey) {
-        return res.json({ 
-          chroniclesText: "### 📜 Летопись Эрландии\n\n*Королевский архивариус сообщает, что ИИ-архивариус временно спит, так как ключ API не задан. Ниже приведен краткий список событий:*\n\n" + 
-            (eventLog && eventLog.length > 0 ? eventLog.slice(-10).map((e: string) => `- ${e}`).join("\n") : "Событий пока не зафиксировано.")
-        });
+        const recentEvents = Array.isArray(eventLog) ? eventLog.slice(-12).map((item: unknown) => `• ${String(item)}`) : [];
+        const publicLetters = Array.isArray(letters)
+          ? letters.filter((letter: any) => !letter?.secret).slice(-8)
+          : [];
+        const publicNotes = publicLetters.map((letter: any) => `• ${letter.fromName || "Совет"} → ${letter.toName || "Совет"}: ${String(letter.text || "").slice(0, 240)}`);
+        const enacted = Array.isArray(proposals) ? proposals.filter((proposal: any) => proposal?.closed).slice(-8) : [];
+        const proposalNotes = enacted.map((proposal: any) => `• ${proposal.title || "Указ"} — ${proposal.desc || "без описания"}`);
+        const sections = [
+          "ЛЕТОПИСЬ ЭРЛАНДИИ",
+          "",
+          "События Совета",
+          ...(recentEvents.length ? recentEvents : ["• В журнале пока нет записей."]),
+          "",
+          "Решения",
+          ...(proposalNotes.length ? proposalNotes : ["• Закрытых предложений пока нет."]),
+          "",
+          "Открытая переписка",
+          ...(publicNotes.length ? publicNotes : ["• Публичных писем пока нет."]),
+          "",
+          "Тайные письма и действия в эту летопись не включаются."
+        ];
+        return res.json({ chroniclesText: sections.join("\n") });
       }
-
       const prompt = `Ты — Королевский Архивариус и Главный Летописец Эрландского королевства, умудрённый годами старец, пишущий летописи по приказу ушедшего монарха. 
 Твоя задача — составить подробный, эпический, художественно оформленный исторический документ: «Хронику Эрландии за пройденный цикл».
 
@@ -1027,11 +1076,23 @@ ${JSON.stringify(gameState)}`;
       const { players, eventLog, proposals, secretActions } = req.body;
       
       if (!apiKey) {
-        return res.json({ 
-          finaleText: "### 🏛️ Великий Итог Совета Эрландии\n\n*К сожалению, ИИ-летописец временно спит, так как ключ API не задан. Совет завершил свои труды! Каждый лорд внес весомый вклад в спасение или погибель Королевства.*"
-        });
+        const standings = Object.entries(players || {})
+          .map(([faction, player]: [string, any]) => `• ${player?.name || faction}: золото ${Number(player?.gold || 0)}, влияние ${Number(player?.influence || 0)}, репутация ${Number(player?.reputation || 0)}`)
+          .slice(0, 12);
+        const recentEvents = Array.isArray(eventLog) ? eventLog.slice(-10).map((item: unknown) => `• ${String(item)}`) : [];
+        const text = [
+          "ВЕЛИКИЙ ИТОГ СОВЕТА ЭРЛАНДИИ",
+          "",
+          "Состояние фракций",
+          ...(standings.length ? standings : ["• В Совете пока нет участников."]),
+          "",
+          "Последние события",
+          ...(recentEvents.length ? recentEvents : ["• Совет не оставил записей в летописи."]),
+          "",
+          "Финальный вердикт и дальнейшую судьбу королевства определяет мастер игры."
+        ].join("\n");
+        return res.json({ finaleText: text });
       }
-
       const prompt = `Ты — Королевский Глашатай и Главный Хранитель Печатей Эрландии. 
 Сегодня исторический день: завершилась 3-месячная эпопея Совета Эрландии! Твоя задача — составить великий подлинный художественный ЭПИЛОГ и ФИНАЛ этой саги, включающий как ОБЩИЙ итог для судьбы королевства, так и ПЕРСОНАЛЬНЫЙ вклад каждого лорда (фракции).
 
@@ -1094,10 +1155,9 @@ ${JSON.stringify(eventLog || [])}
       if (!apiKey) {
         return res.json({
           verdict: "Неизвестно",
-          explanation: "Святая Инквизиция временно не имеет доступа к связи (API-ключ не настроен). Слух остаётся нерасследованным."
+          explanation: "Автоматическая проверка отключена. Слух может проверить мастер игры."
         });
       }
-
       const prompt = `Ролевая игра: "Осколки Трона - Совет Эрландии".
 Слух, блуждающий на улицах: "${rumorText}"
 
