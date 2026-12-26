@@ -231,7 +231,7 @@ async function startServer() {
       }
 
       if (!apiKey) {
-        console.warn("GEMINI_API_KEY is not defined. Skipping moderation.");
+        console.info("Offline mode: moderation is left to the game master.");
         return res.json({ approved: true, feedback: "ИИ-цензура временно спит, так как ключ API не настроен.", penaltyGold: 0, penaltyInfluence: 0 });
       }
 
@@ -291,8 +291,15 @@ async function startServer() {
       }
 
       if (!apiKey) {
-        console.warn("GEMINI_API_KEY is not defined. Skipping beautify.");
-        return res.json({ beautifiedText: text });
+        const recipient = String(toFaction || "Совету Эрландии").trim();
+        const sender = String(fromFaction || "Советник").trim();
+        const beautifiedText = `К ${recipient},
+
+${String(text).trim()}
+
+С почтением,
+${sender}.`;
+        return res.json({ beautifiedText });
       }
 
       const prompt = `Ролевая игра по средневековому фэнтези: "Осколки Трона — Совет Эрландии".
@@ -350,7 +357,7 @@ async function startServer() {
       }
 
       if (!apiKey) {
-        console.warn("GEMINI_API_KEY is not defined. Skipping laws check.");
+        console.info("Offline mode: legal decisions are left to the game master.");
         return res.json({ violated: false, lawName: "", explanation: "", punishmentText: "" });
       }
 
@@ -933,7 +940,7 @@ ${JSON.stringify(gameState)}`;
 
       // If key is not configured, directly return procedural SVG fallback
       if (!apiKey) {
-        console.warn("GEMINI_API_KEY is not defined. Using procedural SVG fallback.");
+        console.info("Offline mode: using procedural heraldic avatar.");
         const fallbackSvg = getProceduralPixelArt(cleanFaction, cleanName);
         return res.json({ avatarUrl: fallbackSvg, source: "procedural" });
       }
