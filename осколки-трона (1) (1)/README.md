@@ -1,20 +1,25 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Осколки Трона — Совет Эрландии
 
-# Run and deploy your AI Studio app
+Веб-приложение для асинхронной ролевой игры: фракции, письма, тайные действия, слухи, предложения и голосования.
 
-This contains everything you need to run your app locally.
+## Режим игры
 
-View your app in AI Studio: https://ai.studio/apps/523f020e-d213-4122-94b1-e8c845efcd3f
+Игра не требует Gemini или другого внешнего ИИ. Мастер задаёт кризисы, переводит Совет между фазами и вручную решает спорные ситуации и последствия интриг. Кризисы выбираются из готового набора, письма можно оформить шаблоном, а летопись собирается из открытых событий и публичной переписки.
 
-## Run Locally
+## Запуск локально
 
-**Prerequisites:**  Node.js
+Требуется Node.js.
 
+```sh
+npm install
+npm run dev
+```
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+Для production-сборки:
+
+```sh
+npm run build
+npm start
+```
+
+Состояние игры хранится в `state.json` в рабочей папке сервера. Для постоянного размещения нужен постоянный диск/том. Серверный API пока не реализует полноценную авторизацию и разграничение доступа; используйте этот режим только в доверенной локальной группе до отдельной доработки безопасности.
