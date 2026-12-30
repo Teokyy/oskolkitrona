@@ -3239,8 +3239,6 @@ export default function App() {
                         </label>
                         <div className="flex gap-1.5">
 
-                            </button>
-                          )}
                           {letterText.trim().length > 0 && (
                             <button
                               id="mail-beautify-btn-ai"
@@ -5371,9 +5369,7 @@ export default function App() {
                       <label className="block text-gold-light/80 text-[10px] uppercase font-display tracking-widest">
                         Действия лазутчиков (Опишите подробный план)
                       </label>
-
-                        </button>
-                      )}
+                      
                     </div>
                     <textarea
                       id="secret-details-area"
