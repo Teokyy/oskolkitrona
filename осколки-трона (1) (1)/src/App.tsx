@@ -34,6 +34,10 @@ import {
 import { FACTIONS, FACTION_FULL_DATA, SECRET_ACTIONS, PHASES, FACTION_QUESTS } from "./constants";
 import { ALL_FACTION_PROFILES } from "./profiles";
 import { GameState, Letter, Proposal, SecretAction, PlayerState } from "./types";
+import { advanceCalendar } from "./game-engine/calendar";
+import { castProposalVote, closeProposal, createProposal } from "./game-engine/council";
+import { canMarkLetterRead, canPublishLetter, canViewLetter } from "./game-engine/letters";
+import { getSecretActionStatus, reviewSecretAction } from "./game-engine/secret-actions";
 import FinaleView from "./components/FinaleView";
 
 const INITIAL_STATE: GameState = {
@@ -89,17 +93,10 @@ const ACHIEVEMENTS = [
     emoji: "✉️"
   },
   {
-    id: "beautify",
-    title: "Высший слог",
-    desc: "Ваш придворный писарь облагородил черновик до небывалого блеска.",
-    hint: "Воспользуйтесь силой ИИ-Писаря при составлении депеши.",
-    emoji: "🔮"
-  },
-  {
     id: "censor_pass",
     title: "Милость цензора",
     desc: "Инквизитор не нашёл ереси или нелепости в вашем послании.",
-    hint: "Успешно отправьте письмо, прошедшее ИИ-цензуру.",
+    hint: "Успешно отправьте дипломатическое письмо.",
     emoji: "🛡️"
   },
   {
@@ -134,7 +131,7 @@ const ACHIEVEMENTS = [
     id: "inquisition_wrath",
     title: "Гнев Инквизиции",
     desc: "Ваше письмо признано ересью, а интрига раскрыта. Какая досада!",
-    hint: "Получите штраф от ИИ-Инквизитора за неадекватный план или депешу.",
+    hint: "Получите решение мастера по спорному плану или депеше.",
     emoji: "⚡"
   },
   {
@@ -241,7 +238,6 @@ export default function App() {
 
   // AI Moderation loading state
   const [isModerating, setIsModerating] = useState(false);
-  const [isBeautifying, setIsBeautifying] = useState(false);
 
   // Tutorial / Onboarding states
   const [showTutorial, setShowTutorial] = useState(() => {
@@ -271,14 +267,14 @@ export default function App() {
       actionText: "Далее"
     },
     {
-      title: "✉️ Дипломатические Письма & ИИ-Писарь",
-      desc: "Во вкладке 'Письма' можно тайно писать послания другим фракциям. Примените ИИ-Писаря 🔮, написав черновик — он мгновенно обратит его в высокопарный средневековый дипломатический слог!",
+      title: "✉️ Дипломатические письма",
+      desc: "Во вкладке «Письма» можно отправлять послания другим фракциям. Шаблон поможет оформить обращение и подпись; содержание и тон выбираете вы.",
       highlight: "letters",
       actionText: "Далее"
     },
     {
-      title: "🛡️ ИИ-Инквизитор: Против бреда и ООС",
-      desc: "Берегитесь Игры без Мастера! Наш круглосуточный ИИ-Инквизитор проверяет все депеши и заговоры Лордов. Если вы напишете откровенный бред, современный сленг ('лол', 'кек', 'чатгпт') или нарушите ролевой дух — Инквизиция перехватит письмо и оштрафует вас на Золото и Влияние!",
+      title: "🛡️ Проверка правил мастером",
+      desc: "Автоматической проверки писем и заговоров нет. Спорные случаи, нарушения правил и возможные штрафы разбирает мастер.",
       highlight: "inquisition",
       actionText: "Далее"
     },
@@ -783,10 +779,10 @@ export default function App() {
       });
 
       const data = await res.json();
-      if (data && data.chronicles) {
+      if (data && data.chroniclesText) {
         const updatedState = {
           ...gameState,
-          compiledChronicles: data.chronicles,
+          compiledChronicles: data.chroniclesText,
         };
 
         const spenderText = me.faction === "master"
@@ -815,7 +811,7 @@ export default function App() {
           unlockAchievement("archivus");
         } catch (e) {}
       } else {
-        addToast("Архивы пусты или ИИ-писец занят переводами.", "error");
+        addToast("Не удалось собрать летопись из доступных записей.", "error");
       }
     } catch (err) {
       console.error(err);
@@ -1012,7 +1008,7 @@ export default function App() {
           unlockAchievement("inquisition_wrath");
         } catch (e) {}
       } else {
-        addToast("Ищейки вернулись ни с чем. ИИ-Инквизитор молчит.", "error");
+        addToast("Ищейки вернулись ни с чем. Для проверки слуха обратитесь к мастеру.", "error");
       }
     } catch (err) {
       console.error(err);
@@ -1048,76 +1044,12 @@ export default function App() {
     addToast(upvotes[me.faction] ? "Вы безмолвно кивнули слуху, подтверждая его." : "Вы отозвали своё безмолвное кивание.", "info");
   };
 
-  const handleBeautifyLetter = async () => {
-    if (!me || !letterText.trim()) return;
-    if (isBeautifying) return;
-
-    setIsBeautifying(true);
-    addToast("🔮 Придворный писарь выправляет слог вашего послания...", "info");
-
-    try {
-      const res = await fetch("/api/beautify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: letterText.trim(),
-          fromFaction: me.faction,
-          toFaction: letterTo || "",
-        }),
-      });
-
-      const data = await res.json();
-      if (data && data.beautifiedText) {
-        setLetterText(data.beautifiedText);
-        addToast("✨ Слог послания успешно облагорожен!", "success");
-        unlockAchievement("beautify");
-      }
-    } catch (err) {
-      console.error("Failed to beautify letter", err);
-      addToast("Не удалось призвать писаря для облагораживания слога.", "error");
-    } finally {
-      setIsBeautifying(false);
-    }
-  };
-
-  const handleBeautifySecretAction = async () => {
-    if (!me || !secretActionDetails.trim() || !draftSecretActionType) return;
-    if (isBeautifying) return;
-
-    setIsBeautifying(true);
-    addToast("🔮 ИИ-советник расписывает коварность вашего заговора...", "info");
-
-    try {
-      const res = await fetch("/api/beautify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: secretActionDetails.trim(),
-          fromFaction: me.faction,
-          toFaction: "Мастер (Тайное действие: " + draftSecretActionType.name + ")",
-        }),
-      });
-
-      const data = await res.json();
-      if (data && data.beautifiedText) {
-        setSecretActionDetails(data.beautifiedText);
-        addToast("✨ Коварный замысел оформлен безупречным слогом!", "success");
-        unlockAchievement("beautify");
-      }
-    } catch (err) {
-      console.error("Failed to beautify secret action", err);
-      addToast("Не удалось призвать советника.", "error");
-    } finally {
-      setIsBeautifying(false);
-    }
-  };
-
   const handleGenerateAvatar = async () => {
     if (!me) return;
     if (isGeneratingAvatar) return;
 
     setIsGeneratingAvatar(true);
-    addToast("🔮 Призываем эфирный ИИ-облик вашего персонажа...", "info");
+    addToast("🎨 Создаём процедурный пиксельный облик персонажа...", "info");
 
     const selectedAppearance = gameState.players[me.faction]?.selectedProfile?.appearance || FACTION_FULL_DATA[me.faction]?.appearance;
     const description = avatarDesc.trim() || selectedAppearance || "Облик вельможи";
@@ -1160,9 +1092,7 @@ export default function App() {
           };
         }
 
-        const msg = data.source === "ai" 
-          ? `Игрой соткан кастомный ИИ-портрет для ${me.name}` 
-          : `Кузница выковала пиксельный аватар для ${me.name}`;
+        const msg = `Кузница выковала пиксельный аватар для ${me.name}`;
 
         const newLog = logEvent(msg, gameState.eventLog);
 
@@ -1172,12 +1102,7 @@ export default function App() {
           eventLog: newLog,
         });
 
-        addToast(
-          data.source === "ai" 
-            ? "✨ Иллюзорный ИИ-портрет успешно сгенерирован!" 
-            : "🎨 Облик успешно выкован вручную в пиксельной кузнице!", 
-          "success"
-        );
+        addToast("🎨 Облик успешно выкован в пиксельной кузнице!", "success");
       }
     } catch (err) {
       console.error("Failed to generate avatar", err);
@@ -1253,9 +1178,9 @@ export default function App() {
     }
   };
 
-  const handleGenerateCrisisAI = async () => {
+  const handleGenerateCrisis = async () => {
     setIsGeneratingCrisis(true);
-    addToast("🔮 ИИ-Ведущий связывается со звездами для начертания беды...", "info");
+    addToast("🔮 Выбираем кризис из готового набора...", "info");
     try {
       const res = await fetch("/api/ai-gm/generate-crisis", {
         method: "POST",
@@ -1265,21 +1190,21 @@ export default function App() {
       const data = await res.json();
       if (data && data.crisis) {
         setCrisisBody(data.crisis);
-        addToast("🔮 Звезды нашептали новую беду! Текст помещен в черновик.", "success");
+        addToast("🔮 Готовый кризис помещён в черновик.", "success");
       } else {
         addToast("Не удалось сгенерировать беду.", "error");
       }
     } catch (err) {
-      console.error("Failed to generate crisis AI", err);
+      console.error("Failed to select scripted crisis", err);
       addToast("Небные духи молчат.", "error");
     } finally {
       setIsGeneratingCrisis(false);
     }
   };
 
-  const triggerAIGMAutopilot = async () => {
+  const triggerScriptedTurn = async () => {
     setIsAIGMLoading(true);
-    addToast("🏛️ ИИ-Ведущий анализирует Совет и вершит судьбу королевства...", "info");
+    addToast("🏛️ Мастер переводит Совет в следующую фазу...", "info");
     try {
       const res = await fetch("/api/ai-gm/take-turn", {
         method: "POST",
@@ -1291,10 +1216,10 @@ export default function App() {
       }
       const nextState = await res.json();
       setGameState(nextState);
-      addToast("🔮 Ход успешно завершен силами ИИ-Ведущего!", "success");
+      addToast("🔮 Ход переведён по календарю; решения по предложениям и интригам принимает мастер.", "success");
     } catch (err: any) {
-      console.error("Failed AI GM Autopilot", err);
-      addToast(`Не удалось завершить ход ИИ: ${err.message || "Ошибка ИИ"}`, "error");
+      console.error("Failed scripted turn transition", err);
+      addToast(`Не удалось перевести Совет в следующую фазу: ${err.message || "ошибка сервера"}`, "error");
     } finally {
       setIsAIGMLoading(false);
     }
@@ -1315,7 +1240,7 @@ export default function App() {
     if (isModerating) return;
 
     setIsModerating(true);
-    addToast("🔮 Инквизиционный ИИ-цензор проверяет священное содержание...", "info");
+    addToast("🔮 Проверяем, что письмо заполнено...", "info");
 
     try {
       const fromF = FACTIONS[me.faction];
@@ -1330,6 +1255,10 @@ export default function App() {
         }),
       });
 
+      if (!res.ok) {
+        addToast("Инквизиция недоступна. Письмо не отправлено: попросите мастера проверить его вручную.", "error");
+        return;
+      }
       const audit = await res.json();
       if (audit && audit.approved === false) {
         const pd = gameState.players[me.faction];
@@ -1345,7 +1274,7 @@ export default function App() {
             gold: pd.gold - goldDeducted,
             influence: pd.influence - influenceDeducted,
           };
-          feedbackLog = `ИИ Инквизиции оштрафовал ${pd.name} на ${goldDeducted} золота и ${influenceDeducted} влияния!`;
+          feedbackLog = `Мастер назначил штраф игроку ${pd.name}: ${goldDeducted} золота и ${influenceDeducted} влияния.`;
         }
 
         const newLog = logEvent(`⚠️ [Перехват инквизиции] Письмо от фракции ${fromF ? fromF.name : me.faction} признано ересью: "${audit.feedback || "Безумный лепет"}" ${feedbackLog}`, gameState.eventLog);
@@ -1363,6 +1292,8 @@ export default function App() {
       }
     } catch (err) {
       console.error("Moderation request failed", err);
+      addToast("Не удалось проверить письмо. Оно не отправлено; обратитесь к мастеру.", "error");
+      return;
     } finally {
       setIsModerating(false);
     }
@@ -1476,7 +1407,7 @@ export default function App() {
   };
 
   const markLetterAsRead = (letter: Letter) => {
-    if (letter.to === me?.faction && !letter.read) {
+    if (me && canMarkLetterRead(letter, { faction: me.faction, isMaster })) {
       const updated = gameState.letters.map((l) => {
         if (l.id === letter.id) {
           return { ...l, read: true };
@@ -1497,24 +1428,12 @@ export default function App() {
       return;
     }
 
-    const updatedProposals = gameState.proposals.map((p) => {
-      if (p.id === proposalId) {
-        const nextVotes = { ...(p.votes || {}), [me.faction]: inFavor };
-        return { ...p, votes: nextVotes };
-      }
-      return p;
-    });
-
-    const playerState = gameState.players[me.faction];
-    const updatedPlayers = { ...gameState.players };
-    if (playerState) {
-      const previouslyVoted = playerState.votedProposals || [];
-      if (!previouslyVoted.includes(proposalId)) {
-        updatedPlayers[me.faction] = {
-          ...playerState,
-          votedProposals: [...previouslyVoted, proposalId],
-        };
-      }
+    let voteResult: ReturnType<typeof castProposalVote>;
+    try {
+      voteResult = castProposalVote(gameState.proposals, gameState.players, me.faction, proposalId, inFavor);
+    } catch (error) {
+      addToast(error instanceof Error ? error.message : "Не удалось принять голос.", "error");
+      return;
     }
 
     const proposal = gameState.proposals.find((p) => p.id === proposalId);
@@ -1525,8 +1444,8 @@ export default function App() {
 
     triggerSave({
       ...gameState,
-      proposals: updatedProposals,
-      players: updatedPlayers,
+      proposals: voteResult.proposals,
+      players: voteResult.players,
       eventLog: newLog,
     });
 
@@ -1553,7 +1472,7 @@ export default function App() {
     if (isModerating) return;
 
     setIsModerating(true);
-    addToast("🔮 Инквизиционный ИИ-цензор проверяет коварство планов...", "info");
+    addToast("🔮 Подготавливаем тайное действие...", "info");
 
     try {
       const fromF = FACTIONS[me.faction];
@@ -1582,7 +1501,7 @@ export default function App() {
           actionsLeft: pd.actionsLeft - 1,
         };
 
-        const feedbackLog = `ИИ Инквизиции оштрафовал ${pd.name} на ${goldDeducted} золота и ${influenceDeducted} влияния за абсурдный план заговора!`;
+        const feedbackLog = `Мастер назначил ${pd.name} штраф за план заговора: ${goldDeducted} золота и ${influenceDeducted} влияния.`;
         const newLog = logEvent(`⚠️ [Тайный приговор] Коварный замысел фракции ${fromF ? fromF.name : me.faction} провалился из-за бессмысленности: "${audit.feedback || "Безумный лепет"}" ${feedbackLog}`, gameState.eventLog);
 
         triggerSave({
@@ -1615,6 +1534,7 @@ export default function App() {
       details: secretActionDetails.trim(),
       timestamp: Date.now(),
       masterRead: false,
+      status: "pending",
     };
 
     const updatedPlayers = { ...gameState.players };
@@ -1637,66 +1557,60 @@ export default function App() {
     addToast(`Тайное действие «${newAction.typeName}» отправлено Мастеру на рассмотрение.`, "success");
   };
 
-  // GM Panel Controls
+  // GM Panel Controls — deterministic campaign calendar (9 months).
   const advancePhase = () => {
-    let nextPhaseIdx = (gameState.currentPhaseIdx + 1) % PHASES.length;
-    let nextMonth = gameState.currentMonth;
-    let nextSeason = gameState.currentSeason;
-    let updatedPlayers = { ...gameState.players };
+    try {
+      const transition = advanceCalendar(gameState);
+      const nextState = transition.state;
+      const updatedPlayers = { ...nextState.players };
 
-    if (nextPhaseIdx === 0) {
-      if (gameState.currentMonth >= 3) {
-        // Trigger Finale State automatically instead of returning to Month 1
-        const finalLog = logEvent(`🏛️ Три месяца трудов подошли к концу! Великий собор распущен, начинается подведение итогов великой эпохи Эрландии...`, gameState.eventLog);
-        
+      if (transition.advancedMonth) {
+        Object.keys(updatedPlayers).forEach((f) => {
+          updatedPlayers[f] = {
+            ...updatedPlayers[f],
+            actionsLeft: 3,
+            votedProposals: [],
+          };
+        });
+      }
+
+      if (transition.campaignEnded) {
+        const finalLog = logEvent(
+          "🏛️ Девять месяцев завершены. Кампания подошла к финалу; мастер готовит итоговое досье.",
+          nextState.eventLog,
+        );
         triggerSave({
-          ...gameState,
+          ...nextState,
+          players: updatedPlayers,
           eventLog: finalLog,
           finale: {
             status: "writing",
             writtenBy: "master",
             content: "",
-          }
+          },
         });
-        
-        addToast("Совет завершен! Игра переходит в фазу составления Великого Финала.", "success");
+        addToast("Кампания завершена. Можно составлять Великое Досье.", "success");
         return;
       }
 
-      // Advance month
-      nextMonth += 1;
-      if (nextMonth > 3) {
-        nextMonth = 1;
-        nextSeason += 1;
-      }
-      // Reset Actions Left and proposal votes for next month
-      Object.keys(updatedPlayers).forEach((f) => {
-        updatedPlayers[f] = {
-          ...updatedPlayers[f],
-          actionsLeft: 3,
-          votedProposals: [],
-        };
-      });
+      const nextPhaseName = PHASES[nextState.currentPhaseIdx]?.name || "";
+      const newLog = logEvent(
+        transition.advancedMonth
+          ? `=== НАЧАЛО МЕСЯЦА ${nextState.currentMonth}, СЕЗОН ${nextState.currentSeason} ===`
+          : `Мастер переключил фазу на «${nextPhaseName}»`,
+        nextState.eventLog,
+      );
+      triggerSave({ ...nextState, players: updatedPlayers, eventLog: newLog });
+      addToast(
+        transition.advancedMonth
+          ? `Начался месяц ${nextState.currentMonth}, сезон ${nextState.currentSeason}`
+          : `Фаза изменена на «${nextPhaseName}»`,
+        "info",
+      );
+    } catch (error) {
+      console.error("Calendar transition failed:", error);
+      addToast("Не удалось продвинуть календарь: проверьте состояние кампании.", "error");
     }
-
-    const currentPhaseName = PHASES[gameState.currentPhaseIdx]?.name || "";
-    const nextPhaseName = PHASES[nextPhaseIdx]?.name || "";
-    const phaseAdvancedLog = nextPhaseIdx === 0
-      ? `=== НАЧАЛО МЕСЯЦА ${nextMonth}, СЕЗОН ${nextSeason} ===`
-      : `Мастер переключил фазу: ${currentPhaseName} ➔ ${nextPhaseName}`;
-
-    const newLog = logEvent(phaseAdvancedLog, gameState.eventLog);
-
-    triggerSave({
-      ...gameState,
-      currentPhaseIdx: nextPhaseIdx,
-      currentMonth: nextMonth,
-      currentSeason: nextSeason,
-      players: updatedPlayers,
-      eventLog: newLog,
-    });
-
-    addToast(`Фаза изменена на «${nextPhaseName}»`, "info");
   };
 
   const setManualPhase = (idx: number) => {
@@ -1822,19 +1736,25 @@ export default function App() {
     e.preventDefault();
     if (!newProposalTitle.trim()) return;
 
-    const newProp: Proposal = {
-      id: "prop_" + Date.now(),
-      title: newProposalTitle.trim(),
-      desc: newProposalDesc.trim(),
-      votes: {},
-      closed: false,
-    };
+    let newProposals: Proposal[];
+    const newPropId = "prop_" + Date.now();
+    try {
+      newProposals = createProposal(gameState.proposals, {
+        id: newPropId,
+        title: newProposalTitle,
+        desc: newProposalDesc,
+      });
+    } catch (error) {
+      addToast(error instanceof Error ? error.message : "Не удалось создать предложение.", "error");
+      return;
+    }
+    const newProp = newProposals[newProposals.length - 1];
 
     const newLog = logEvent(`Вынесено на голосование новое предложение Совета: «${newProp.title}»`, gameState.eventLog);
 
     triggerSave({
       ...gameState,
-      proposals: [...gameState.proposals, newProp],
+      proposals: newProposals,
       eventLog: newLog,
     });
 
@@ -1844,18 +1764,15 @@ export default function App() {
   };
 
   const closeProposalGM = (id: string) => {
-    const closed = gameState.proposals.map((p) => {
-      if (p.id === id) {
-        return { ...p, closed: true };
-      }
-      return p;
-    });
-
     const prop = gameState.proposals.find((p) => p.id === id);
-    const votesCast = prop?.votes || {};
-    const forCount = Object.values(votesCast).filter(Boolean).length;
-    const againstCount = Object.values(votesCast).length - forCount;
-    const outcome = forCount > againstCount ? "ПРИНЯТ" : forCount < againstCount ? "ОТКЛОНЁН" : "ОТЛОЖЕН (ничья)";
+    let closeResult: ReturnType<typeof closeProposal>;
+    try {
+      closeResult = closeProposal(gameState.proposals, id);
+    } catch (error) {
+      addToast(error instanceof Error ? error.message : "Не удалось закрыть голосование.", "error");
+      return;
+    }
+    const { proposals: closed, forCount, againstCount, outcome } = closeResult;
 
     const newLog = logEvent(`Голосование закрыто по проекту «${prop?.title}». Вердикт: ${outcome} (${forCount} за, ${againstCount} против)`, gameState.eventLog);
 
@@ -1898,17 +1815,20 @@ export default function App() {
     addToast("Декрет Совета разослан всем членам ордена!", "success");
   };
 
-  const markSecretActionRead = (id: string) => {
-    const updated = gameState.secretActions.map((sa) => {
-      if (sa.id === id) {
-        return { ...sa, masterRead: true };
-      }
-      return sa;
-    });
-    triggerSave({
-      ...gameState,
-      secretActions: updated,
-    });
+  const reviewSecretActionGM = (id: string, decision: "approved" | "rejected") => {
+    try {
+      const updated = reviewSecretAction(gameState.secretActions, id, decision);
+      const action = gameState.secretActions.find((item) => item.id === id);
+      const label = decision === "approved" ? "одобрил" : "отклонил";
+      const newLog = logEvent(
+        `Мастер ${label} тайное действие «${action?.typeName || "операция"}» фракции ${action?.faction || "неизвестно"}.`,
+        gameState.eventLog,
+      );
+      triggerSave({ ...gameState, secretActions: updated, eventLog: newLog });
+      addToast(decision === "approved" ? "Тайное действие одобрено." : "Тайное действие отклонено.", "success");
+    } catch (error) {
+      addToast(error instanceof Error ? error.message : "Не удалось обработать операцию.", "error");
+    }
   };
 
   const deleteSecretActionGM = (id: string) => {
@@ -2434,7 +2354,7 @@ export default function App() {
                           Королевские Ведомства Лордов-Регентов
                         </h3>
                         <p className="text-[11px] text-parchment-dark/60 font-sans mt-0.5">
-                          Интерактивные отчеты министерств, меняющиеся динамически под действием ИИ соразмерно вашим актам и интригам.
+                          Отчёты министерств обновляются по игровым событиям и решениям мастера.
                         </p>
                       </div>
                     </div>
@@ -2729,7 +2649,7 @@ export default function App() {
                           <div className="flex items-center gap-2 border-b border-purple-500/10 pb-2.5 mb-4">
                             <Sparkles className="w-4 h-4 text-purple-400" />
                             <h3 className="font-display text-xs text-purple-200 tracking-widest uppercase">
-                              Архипелаг Иллюзий: Высекатель Ваших Обликов ИИ
+                              Архипелаг Иллюзий: гербы персонажей
                             </h3>
                           </div>
                           
@@ -2756,7 +2676,7 @@ export default function App() {
                               {/* Status badge */}
                               {gameState.players[me.faction]?.avatarUrl && (
                                 <span className="text-[9px] font-display text-purple-300 bg-purple-950/40 border border-purple-500/20 px-2 py-0.5 rounded mt-2.5 uppercase tracking-wide">
-                                  {gameState.players[me.faction].avatarUrl.startsWith("data:image/svg+xml") ? "🎨 Ручная кузня" : "🔮 Иллюзия ИИ"}
+                                  {gameState.players[me.faction].avatarUrl.startsWith("data:image/svg+xml") ? "🎨 Ручная кузня" : "🎨 Герб"}
                                 </span>
                               )}
                             </div>
@@ -2778,7 +2698,7 @@ export default function App() {
 
                               <div className="flex flex-wrap items-center justify-between gap-3">
                                 <span className="text-[10px] text-parchment-dark/60 italic leading-snug max-w-sm">
-                                  Наш летописец кует облик ИИ. В отсутствие API-ключей автоматически включится древняя шестнадцатибитная кузница гербов!
+                                  Выберите готовый герб или загрузите изображение персонажа.
                                 </span>
                                 
                                 <button
@@ -3310,44 +3230,8 @@ export default function App() {
                           Текст послания
                         </label>
                         <div className="flex gap-1.5">
-                          {letterText.trim().length > 0 && (
-                            <button
-                              id="mail-laws-check-btn-ai"
-                              type="button"
-                              onClick={checkLetterLaws}
-                              disabled={isCheckingLaws}
-                              className="text-[10px] text-amber-400 hover:text-amber-300 flex items-center gap-1 px-2.5 py-0.5 rounded border border-amber-500/20 bg-amber-500/5 hover:bg-amber-500/15 transition cursor-pointer disabled:opacity-50"
-                            >
-                              {isCheckingLaws ? (
-                                <>
-                                  <span className="animate-pulse">⏳</span> Сверка...
-                                </>
-                              ) : (
-                                <>
-                                  <span>⚖️</span> Проверить у юристов
-                                </>
-                              )}
-                            </button>
-                          )}
-                          {letterText.trim().length > 0 && (
-                            <button
-                              id="mail-beautify-btn-ai"
-                              type="button"
-                              onClick={handleBeautifyLetter}
-                              disabled={isBeautifying}
-                              className="text-[10px] text-gold hover:text-gold-light flex items-center gap-1 px-2 py-0.5 rounded border border-gold/20 bg-gold/5 hover:bg-gold/15 transition cursor-pointer disabled:opacity-50"
-                            >
-                              {isBeautifying ? (
-                                <>
-                                  <span className="animate-pulse">🔮</span> Писарь строчит...
-                                </>
-                              ) : (
-                                <>
-                                  <span>🔮</span> Писарь: Облагородить слог
-                                </>
-                              )}
-                            </button>
-                          )}
+
+                          
                         </div>
                       </div>
                       <textarea
@@ -3411,20 +3295,9 @@ export default function App() {
 
                   <div className="space-y-2.5 max-h-[500px] overflow-y-auto pr-1">
                     {(() => {
-                      const visibleLetters = gameState.letters.filter((l) => {
-                        // Master can read everything that is not a secret letter between players?
-                        // Actually, Master can read all official letters and letters sent to GM.
-                        // Let's allow GM to read everything to guide the game! 
-                        if (isMaster) return true;
-                        
-                        // Players read letters that:
-                        return (
-                          l.to === me.faction || // addressed directly to them
-                          l.official ||          // are official GM announcements
-                          l.published ||         // have been fully published/declassified
-                          l.from === me.faction  // were sent by them
-                        );
-                      }).sort((a, b) => b.timestamp - a.timestamp);
+                      const visibleLetters = gameState.letters
+                        .filter((letter) => canViewLetter(letter, { faction: me.faction, isMaster }))
+                        .sort((a, b) => b.timestamp - a.timestamp);
 
                       if (visibleLetters.length === 0) {
                         return (
@@ -3939,11 +3812,11 @@ export default function App() {
 
                           <div className="space-y-3 pt-2">
                             {[
-                              { num: "I", phase: "Кризис месяца (Теория бед)", desc: "ИИ-Сюжетный Ведущий объявляет новую катастрофу (порча посевов, бунт на границе, появление чудовищ). Это вредит показателям страны. Игроки читают завязку." },
+                              { num: "I", phase: "Кризис месяца (Теория бед)", desc: "Мастер выбирает новое происшествие из готового набора (порча посевов, бунт на границе, появление чудовищ). Это вредит показателям страны. Игроки читают завязку." },
                               { num: "II", phase: "Дебаты в Палате (Заседание)", desc: "Все игроки открывают общий чат Совета. Обсуждают беду, спорят, выкатывают Декреты на голосование, обвиняют друг друга в бедах и защищают показатели королевства." },
                               { num: "III", phase: "Тайные депеши и Продвижение законов (Письма)", desc: "И лорды погружаются в перегородки. Вы тайно строчите письма другим фракциям. Вы голосуете своим Влиянием «За» или «Против» выдвинутых декретов. Здесь же проводятся тайные заговоры за Очки Действий." },
                               { num: "IV", phase: "Разгул Эпаты (Свободное время)", desc: "Рынки и таверны кипят. Игроки шлют слухи, шантажируют, показывают добытый компромат. Можно сливать секретную информацию широкой публике во вред оппонентам." },
-                              { num: "V", phase: "Финал и Вычисление Судеб (Итоги)", desc: "ИИ Мастер собирает результаты всех заговоров, распределяет голоса, просчитывает изменения ресурсов, обновляет Свод Законов и публикует Летопись Месяца. Начинается новый сезон!" },
+                              { num: "V", phase: "Финал и Вычисление Судеб (Итоги)", desc: "Мастер разбирает заговоры и споры, подводит итоги голосования и обновляет ресурсы. Летопись собирается из публичных записей. Начинается новый сезон!" },
                             ].map((s, idx) => (
                               <div key={idx} className="bg-black/20 border border-gold/5 rounded p-3.5 flex gap-4 text-left">
                                 <span className="font-display text-lg font-bold text-gold/50">{s.num}</span>
@@ -4081,7 +3954,7 @@ export default function App() {
                         <div className="bg-[#120B05] border border-gold/10 rounded-lg p-5 sm:p-6 space-y-4">
                           <h4 className="font-display text-xs text-gold uppercase tracking-widest flex items-center gap-2 border-b border-gold/10 pb-2">
                             <Sparkles className="w-4 h-4 text-gold-light" />
-                            Священная Атмосфера и ИИ-Инквизитор
+                            Священная атмосфера и разбор спорных случаев
                           </h4>
                           <p className="text-sm text-parchment-light/90 leading-relaxed font-sans">
                             «Осколки Трона» — это глубокая словесно-ролевая игра. Мы тщательно храним дух средневековья.
@@ -4093,16 +3966,16 @@ export default function App() {
                                 🚫 Против Бреда и Современного ООС
                               </span>
                               <p className="text-xs text-parchment-dark/80 font-sans leading-relaxed">
-                                Категорически запрещено использовать современную лексику («оффтоп», «лол», «прога», «чатгпт», «сыграем», «нажми кнопку»). Если вы напишете бессмыслицу или нарушите ролевую маску — ваш завет перехватит **ИИ-Инквизитор**. Письмо будет отвергнуто, а Инквизиция оштрафует вас на Золото и Влияние за «ересь и скверну»!
+                                Категорически запрещено использовать современную лексику («оффтоп», «лол», «прога», «чатгпт», «сыграем», «нажми кнопку»). Если вы напишете бессмыслицу или нарушите ролевую маску — ваш завет перехватит **мастер**. Письмо будет отвергнуто, а Инквизиция оштрафует вас на Золото и Влияние за «ересь и скверну»!
                               </p>
                             </div>
 
                             <div className="border border-gold/20 bg-gold-dark/[0.05] rounded p-4 space-y-2">
                               <span className="font-display text-xs font-bold text-gold flex items-center gap-1.5">
-                                🔮 Волшебный ИИ-Писарь Эрландии
+                                ✉️ Шаблон дипломатического письма
                               </span>
                               <p className="text-xs text-parchment-dark/80 font-sans leading-relaxed">
-                                Не умеете красиво писать изысканным стилем? Не проблема! Напишите черновик простыми словами, как в обычном мессенджере (например: *«эй маршал, давай сорвем совет и уберем закон о магах, я помогу тебе казной»*), а затем нажмите фиолетовую иконку волшебства **«ИИ-Писарь»** рядом с полем ввода. Нейросеть мгновенно превратит ваш текст в высокопарную, дипломатическую депешу средневекового Лорда!
+                                Не умеете красиво писать изысканным стилем? Не проблема! Напишите черновик простыми словами, как в обычном мессенджере (например: *«эй маршал, давай сорвем совет и уберем закон о магах, я помогу тебе казной»*), а затем нажмите фиолетовую иконку волшебства **«Шаблон письма»** рядом с полем ввода. Шаблон добавит обращение и подпись. Перед отправкой отредактируйте текст под своего персонажа.
                               </p>
                             </div>
                           </div>
@@ -4344,7 +4217,7 @@ export default function App() {
                         {/* Footer info card */}
                         <div className="bg-amber-950/10 border border-amber-500/10 p-3 mt-4 rounded text-center">
                           <p className="text-[10px] text-parchment-dark/70 font-sans leading-relaxed">
-                            💡 <span className="font-semibold text-gold-light">Рекомендация Доверенных Юристов</span>: Перед тем как нажать "Запечатать Сургучом" или "Запустить слух", воспользуйтесь кнопкой <span className="text-gold font-bold">⚖️ Проверить у юристов</span> прямо под черновиком. Наши ИИ-писцы расшифруют подозрительные мотивы на соответствие этим 5 Статутам.
+                            💡 <span className="font-semibold text-gold-light">Рекомендация Доверенных Юристов</span>: Перед тем как нажать "Запечатать Сургучом" или "Запустить слух", воспользуйтесь кнопкой <span className="text-gold font-bold">⚖️ Проверить у юристов</span> прямо под черновиком. Наши Автоматической юридической проверки нет; спорные случаи разбирает мастер игры на соответствие этим 5 Статутам.
                           </p>
                         </div>
                       </div>
@@ -4520,7 +4393,7 @@ export default function App() {
                               Каллиграф трудится...
                             </span>
                           ) : me.faction === "master" ? (
-                            "✍️ Сложить Летопись ИИ (Бесплатно)"
+                            "✍️ Составить открытую летопись"
                           ) : (
                             "✍️ Нанять Летописца Канцелярии (40 💰)"
                           )}
@@ -4708,7 +4581,7 @@ export default function App() {
                         <div className="p-3 bg-red-950/10 border border-red-500/10 rounded flex items-start gap-2">
                           <Shield className="w-4.5 h-4.5 text-amber-500/60 flex-shrink-0 mt-0.5" />
                           <p className="text-[10px] text-parchment-dark/50 leading-relaxed font-sans">
-                            <span className="font-semibold text-gold-light">Регламент Тайны</span>: Все слухи пускаются анонимно. Однако Священная Инквизиция проводит официальный допрос свидетелей и может подтвердить или опровергнуть текст, оставив официальную ИИ-печать.
+                            <span className="font-semibold text-gold-light">Регламент Тайны</span>: Все слухи пускаются анонимно. Однако Священная Инквизиция проводит официальный допрос свидетелей и может подтвердить или опровергнуть текст, оставив официальную отметку мастера.
                           </p>
                         </div>
                       </div>
@@ -4804,7 +4677,7 @@ export default function App() {
                                 {rumor.verdictExplanation && (
                                   <div className="mt-2.5 p-2 bg-black/40 border border-gold/5 rounded space-y-1 text-left">
                                     <span className="text-[9px] text-amber-500/60 font-display block uppercase tracking-wider">
-                                      ☦ Следственная справка Инквизиции (ИИ-Архивариус)
+                                      ☦ Следственная справка Инквизиции (запись мастера)
                                     </span>
                                     <p className="text-[11px] text-parchment/75 font-sans leading-relaxed">
                                       {rumor.verdictExplanation}
@@ -5152,11 +5025,11 @@ export default function App() {
                           </button>
                           <button
                             type="button"
-                            onClick={handleGenerateCrisisAI}
+                            onClick={handleGenerateCrisis}
                             disabled={isGeneratingCrisis}
                             className="bg-gold-dark/20 hover:bg-gold/30 border border-gold/30 text-gold-light text-[11px] font-display uppercase tracking-wider py-1 px-2.5 rounded cursor-pointer disabled:opacity-50"
                           >
-                            {isGeneratingCrisis ? "🔮 Думаем..." : "🔮 Сгенерировать ИИ"}
+                            {isGeneratingCrisis ? "🎲 Выбираем..." : "🎲 Выбрать кризис"}
                           </button>
                           {gameState.crisis && (
                             <button
@@ -5248,9 +5121,9 @@ export default function App() {
                         Входящие Заговоры Бояр
                       </h3>
                     </div>
-                    {gameState.secretActions.filter((sa) => !sa.masterRead).length > 0 && (
+                    {gameState.secretActions.filter((sa) => getSecretActionStatus(sa) === "pending").length > 0 && (
                       <span className="bg-red-700 text-white font-bold font-mono text-[9px] px-1.5 py-0.5 rounded-full shadow animate-pulse">
-                        {gameState.secretActions.filter((sa) => !sa.masterRead).length} НОВЫХ
+                        {gameState.secretActions.filter((sa) => getSecretActionStatus(sa) === "pending").length} ОЖИДАЮТ
                       </span>
                     )}
                   </div>
@@ -5263,7 +5136,7 @@ export default function App() {
                         <div
                           key={action.id}
                           className={`p-3 rounded border text-xs text-left relative ${
-                            action.masterRead
+                            getSecretActionStatus(action) !== "pending"
                               ? "bg-black/25 border-gold/10 opacity-70"
                               : "bg-purple-950/20 border-purple-500/40 shadow shadow-purple-950/30"
                           }`}
@@ -5302,18 +5175,28 @@ export default function App() {
 
                           {/* Execute Actions controllers internally */}
                           <div className="mt-3 flex gap-2 border-t border-gold/5 pt-2 font-display select-none">
-                            {!action.masterRead ? (
-                              <button
-                                onClick={() => markSecretActionRead(action.id)}
-                                className="bg-purple-900 border border-purple-500 hover:bg-purple-500 text-purple-100 text-[10px] uppercase px-2.5 py-1 rounded cursor-pointer duration-150"
-                              >
-                                Рассмотрено ✓
-                              </button>
+                            {getSecretActionStatus(action) === "pending" ? (
+                              <>
+                                <button
+                                  onClick={() => reviewSecretActionGM(action.id, "approved")}
+                                  className="bg-green-950/40 border border-green-600/50 hover:bg-green-800 text-green-200 text-[10px] uppercase px-2.5 py-1 rounded cursor-pointer duration-150"
+                                >
+                                  Одобрить
+                                </button>
+                                <button
+                                  onClick={() => reviewSecretActionGM(action.id, "rejected")}
+                                  className="bg-red-950/40 border border-red-600/50 hover:bg-red-800 text-red-200 text-[10px] uppercase px-2.5 py-1 rounded cursor-pointer duration-150"
+                                >
+                                  Отклонить
+                                </button>
+                              </>
                             ) : (
-                              <span className="text-green-400 font-mono text-[10px] bg-green-950/20 border border-green-900/30 px-2 py-0.5 rounded capitalize">
-                                В архиве ✓
+                              <span className={`font-mono text-[10px] px-2 py-0.5 rounded ${getSecretActionStatus(action) === "approved" ? "text-green-400 bg-green-950/20" : "text-red-400 bg-red-950/20"}`}>
+                                {getSecretActionStatus(action) === "approved" ? "Одобрено ✓" : "Отклонено"}
+                                {action.reviewedAt ? ` · ${new Date(action.reviewedAt).toLocaleString("ru")}` : ""}
                               </span>
                             )}
+                            {action.reviewNote && <p className="w-full text-[10px] text-parchment/60 mt-1">Решение мастера: {action.reviewNote}</p>}
                             <button
                               onClick={() => deleteSecretActionGM(action.id)}
                               className="bg-black/30 border border-red-500/20 hover:border-red-500 text-red-400 text-[10px] uppercase px-2 py-1 rounded cursor-pointer duration-150 ml-auto"
@@ -5382,7 +5265,7 @@ export default function App() {
 
                 {/* Actions context on letters */}
                 <div className="flex gap-2.5 pt-2 border-t border-parchment/5 font-display select-none">
-                  {activeModalLetter.to === me.faction && !activeModalLetter.official && !activeModalLetter.published && (
+                  {me && canPublishLetter(activeModalLetter, { faction: me.faction, isMaster }) && (
                     <button
                       onClick={() => publishLetter(activeModalLetter)}
                       className="bg-gold-dark text-gold-light border border-gold/40 hover:bg-gold hover:text-ink text-xs px-3.5 py-1.5 rounded uppercase font-semibold duration-150 flex-1 cursor-pointer"
@@ -5459,25 +5342,7 @@ export default function App() {
                       <label className="block text-gold-light/80 text-[10px] uppercase font-display tracking-widest">
                         Действия лазутчиков (Опишите подробный план)
                       </label>
-                      {secretActionDetails.trim().length > 0 && (
-                        <button
-                          id="secret-beautify-btn-ai"
-                          type="button"
-                          onClick={handleBeautifySecretAction}
-                          disabled={isBeautifying}
-                          className="text-[9px] text-purple-300 hover:text-purple-100 flex items-center gap-1 px-1.5 py-0.5 rounded border border-purple-500/20 bg-purple-950/10 hover:bg-purple-950/30 transition cursor-pointer disabled:opacity-50"
-                        >
-                          {isBeautifying ? (
-                            <>
-                              <span className="animate-pulse">🔮</span> Писарь строчит...
-                            </>
-                          ) : (
-                            <>
-                              <span>🔮</span> Писарь: Составить план
-                            </>
-                          )}
-                        </button>
-                      )}
+                      
                     </div>
                     <textarea
                       id="secret-details-area"

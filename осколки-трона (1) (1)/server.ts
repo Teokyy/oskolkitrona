@@ -2,26 +2,17 @@ import express from "express";
 import path from "path";
 import fs from "fs";
 import { createServer as createViteServer } from "vite";
-import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
+import { advanceCalendar } from "./src/game-engine/calendar.ts";
 
 dotenv.config();
 
-const apiKey = process.env.GEMINI_API_KEY || "";
-const ai = new GoogleGenAI({
-  apiKey: apiKey,
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    }
-  }
-});
-
+// Полностью локальная игровая логика: внешние AI API не используются.
 async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  app.use(express.json());
+  app.use(express.json({ limit: "1mb" }));
 
   // Server-side State Persistence
   const STATE_FILE = path.join(process.cwd(), "state.json");
@@ -67,20 +58,48 @@ async function startServer() {
     console.error("Failed to load/save state.json:", err);
   }
 
-  // GET State endpoint
-  app.get("/api/state", (req, res) => {
+  // State persistence validation. This is input hardening, not user authentication.
+  function isPlainRecord(value: unknown): value is Record<string, unknown> {
+    return Boolean(value) && typeof value === "object" && !Array.isArray(value) &&
+      (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+  }
+
+  function isValidGameState(value: unknown): value is Record<string, any> {
+    if (!isPlainRecord(value)) return false;
+    if (!Number.isInteger(value.currentPhaseIdx) || value.currentPhaseIdx < 0 || value.currentPhaseIdx > 5) return false;
+    if (!Number.isInteger(value.currentMonth) || value.currentMonth < 1 || value.currentMonth > 9) return false;
+    if (!Number.isInteger(value.currentSeason) || value.currentSeason < 1 || value.currentSeason > 3) return false;
+    if (typeof value.crisis !== "string" || value.crisis.length > 12000) return false;
+    if (!isPlainRecord(value.erlandia) || !isPlainRecord(value.players)) return false;
+    for (const key of ["letters", "proposals", "secretActions", "eventLog", "rumors"]) {
+      if (!Array.isArray(value[key]) || value[key].length > 10000) return false;
+    }
+    if (value.eventLog.some((entry: unknown) => typeof entry !== "string" || entry.length > 4000)) return false;
+    return true;
+  }
+
+  // GET/POST remain unauthenticated until a server-verified identity/session is implemented.
+  // Never expose this endpoint on a public deployment with real player secrets.
+  app.get("/api/state", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     res.json(currentGameState);
   });
 
-  // POST State endpoint
   app.post("/api/state", (req, res) => {
     try {
+      if (!isValidGameState(req.body)) {
+        return res.status(400).json({ error: "Invalid game state payload" });
+      }
+      const serialized = JSON.stringify(req.body);
+      if (Buffer.byteLength(serialized, "utf8") > 1024 * 1024) {
+        return res.status(413).json({ error: "Game state exceeds 1 MB limit" });
+      }
       currentGameState = req.body;
       fs.writeFileSync(STATE_FILE, JSON.stringify(currentGameState, null, 2), "utf-8");
-      res.json({ success: true });
+      return res.json({ success: true });
     } catch (err: any) {
       console.error("Failed to save state:", err);
-      res.status(500).json({ error: "Failed to save state" });
+      return res.status(500).json({ error: "Failed to save state" });
     }
   });
 
@@ -220,299 +239,84 @@ async function startServer() {
     }
   });
 
-  // API Route for dialogue & message moderation by Gemini AI
-  app.post("/api/moderate", async (req, res) => {
-    try {
-      const { contentType, content, playerName, factionName } = req.body;
-      
-      if (!content || !content.trim()) {
-        return res.json({ approved: true, feedback: "", penaltyGold: 0, penaltyInfluence: 0 });
-      }
+  // Deterministic local moderation. No external AI requests.
+  app.post("/api/moderate", (req, res) => {
+    const { content, contentType } = req.body || {};
+    const value = typeof content === "string" ? content.trim() : "";
+    if (!value) return res.json({ approved: true, feedback: "", penaltyGold: 0, penaltyInfluence: 0 });
 
-      if (!apiKey) {
-        console.warn("GEMINI_API_KEY is not defined. Skipping moderation.");
-        return res.json({ approved: true, feedback: "ИИ-цензура временно спит, так как ключ API не настроен.", penaltyGold: 0, penaltyInfluence: 0 });
-      }
-
-      const prompt = `Ролевая игра по средневековому фэнтези: "Осколки Трона — Совет Эрландии".
-Игрок ${playerName} из фракции "${factionName}" отправляет следующее послание (${contentType === "letter" ? "Дипломатическое письмо" : "Тайная интрига / действие"}):
-"${content}"
-
-Ты — Суровый Великий Магистр-Инквизитор Хранителей Истины Королевства. Твоя священная обязанность — проверять все письма вельмож и тайные приказы на предмет "откровенного бреда" или нарушения ролевого этикета.
-
-Твой вердикт должен основываться на следующих правилах:
-1. Выход из роли (OOC/ООС): Использование чисто современного сленга ("лол", "кек", "го в доту", "чатгпт", "программирование", "пк", "айфон"), спама, бессмысленных наборов символов ("фывавфыа", "ааааа") — является бредом и карается!
-2. Игровые интриги, угрозы войны, требования выкупов, оскорбления персонажей в ролевом стиле, яд, предательства, шпионаж — это ОТЛИЧНЫЙ ролевой контент. Это одобряется! Одобряй любые заговоры, если они написаны в духе средневековья.
-3. Токсичность реальная (оскорбления матерей, расизм, угрозы в реальной жизни) — карается жестоко.
-
-Верни строго JSON объект с такой структурой:
-{
-  "approved": boolean (true если это атмосферный игровой текст, false если это бред, ломает атмосферу или спам),
-  "feedback": "Строка с красивым ироничным ролевым вердиктом Инквизиции на русском языке, объясняющим, почему письмо/действие заблокировано/перехвачено, либо дающая наводку",
-  "penaltyGold": integer от 15 до 40 (размер штрафа золотом за нарушение, накладывается только если approved === false),
-  "penaltyInfluence": integer от 3 до 9 (размер штрафа влиянием за нарушение, накладывается только если approved === false)
-}`;
-
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              approved: { type: Type.BOOLEAN },
-              feedback: { type: Type.STRING },
-              penaltyGold: { type: Type.INTEGER },
-              penaltyInfluence: { type: Type.INTEGER }
-            },
-            required: ["approved", "feedback", "penaltyGold", "penaltyInfluence"]
-          }
-        }
-      });
-
-      const responseText = response.text || "{}";
-      const result = JSON.parse(responseText.trim());
-      res.json(result);
-    } catch (error: any) {
-      console.error("AI Moderation error:", error);
-      // Fallback in case of server/API issues
-      res.json({ approved: true, feedback: "", penaltyGold: 0, penaltyInfluence: 0 });
-    }
+    const compact = value.replace(/\s+/g, "");
+    const repeated = /(.)\1{7,}/u.test(compact);
+    const keyboardMash = /^[а-яёa-z0-9]{1,}$/iu.test(value) && value.length > 18 && !/[аеёиоуыэюяaeiou]/iu.test(value);
+    const oocTerms = /\b(chatgpt|openai|iphone|айфон|программирование|дота|dota|лол|кек|пк|компьютер)\b/iu;
+    const containsOoc = oocTerms.test(value);
+    const approved = value.length <= 12000 && !repeated && !keyboardMash && !containsOoc;
+    return res.json({
+      approved,
+      feedback: approved
+        ? "Инквизиция не обнаружила явного нарушения игрового этикета. Послание принято."
+        : "Послание задержано: обнаружен спам, бессмысленный набор символов или явный выход из роли. Мастер может пересмотреть решение вручную.",
+      penaltyGold: approved ? 0 : 25,
+      penaltyInfluence: approved ? 0 : 5,
+      manualReview: true,
+      source: "local-rules"
+    });
   });
 
-  // API Route to beautify/improve draft letters into immersive medieval diplomat style
-  app.post("/api/beautify", async (req, res) => {
-    try {
-      const { text, fromFaction, toFaction } = req.body;
-      if (!text || !text.trim()) {
-        return res.json({ beautifiedText: "" });
-      }
-
-      if (!apiKey) {
-        console.warn("GEMINI_API_KEY is not defined. Skipping beautify.");
-        return res.json({ beautifiedText: text });
-      }
-
-      const prompt = `Ролевая игра по средневековому фэнтези: "Осколки Трона — Совет Эрландии".
-Отправитель (фракция): "${fromFaction || "Неизвестно"}"
-Получатель (фракция): "${toFaction || "Всему Совету / Мастеру"}"
-Текст заготовки (черновик игрока):
-"${text}"
-
-Ты — Высокопрофессиональный Королевский Писарь и Дипломатический Глашатай Эрландского королевства.
-Твоя задача — превратить заготовку (черновик письма), написанную вполне обычным современным или небрежным языком, в ГОРЯЧЕЕ, ИММЕРСИВНОЕ, ВЫСОКОСТИЛЬНОЕ средневековое дипломатическое послание!
-
-Правила стилизации:
-1. Письмо должно содержать величественное и изысканное приветствие, подобающее статусу получателя (например, "Его Светлости...", "Благочестивому отцу...", "Нашему верному союзнику...", "Многоуважаемым членам тайного синедриона...").
-2. Тон письма должен строго соответствовать культуре и характеру фракции-отправителя (например, Иерарх говорит с религиозным пафосом, Сенешаль — с подсчётом выгод и умом дельца, Магистр Теней — вкрадчиво, вежливо и туманно, Маршал — прямо, сурово по-военному, Народ — эмоционально и пылко, Мудрейшие — высокоэрудированно и философски).
-3. Послание должно звучать интригующе, красиво и наполнено атмосферой заговоров. Используй красивые речевые обороты, архаизмы (приемлемые, не мешающие пониманию сути), обращения, упрёки или комплименты.
-4. ОЧЕНЬ ВАЖНО: Ни в коем случае НЕ теряй суть черновика игрока! Каждое условие, предложение, угроза или договоренность из оригинального текста должны быть бережно и точно перенесены в новый текст, просто в благородной и красивой форме.
-5. Не добавляй лишних выдуманных условий (например, новых сумм денег или дат, если их нет в черновике), работай строго с тем, что написал игрок, облагораживая это.
-
-Верни строго JSON объект с такой структурой:
-{
-  "beautifiedText": "Стилизованный, чистый, готовый текст письма на русском языке"
-}`;
-
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              beautifiedText: { type: Type.STRING }
-            },
-            required: ["beautifiedText"]
-          }
-        }
-      });
-
-      const responseText = response.text || "{}";
-      const result = JSON.parse(responseText.trim());
-      res.json(result);
-    } catch (error: any) {
-      console.error("AI Beautification error:", error);
-      res.json({ beautifiedText: req.body?.text || "" });
-    }
+  // Deterministic local statutory checks. Final disputes remain with the human GM.
+  app.post("/api/check-laws", (req, res) => {
+    const raw = typeof req.body?.text === "string" ? req.body.text : "";
+    const text = raw.toLocaleLowerCase("ru-RU");
+    const rules = [
+      { lawName: "Статут I: Государственная измена и посягательство на Престол", pattern: /свергнуть совет|свержени[ея] регент|убить регент|открыть ворота враг|призвать северн.*войск/u },
+      { lawName: "Статут II: Междоусобные заговоры и тайный шпионаж", pattern: /нанять убийц|заказать убийств|подкупить отравител|отравить лорд|тайно устранить/u },
+      { lawName: "Статут III: Нарушение тайны переписки и кража депеш", pattern: /вскрыть чуж.*письм|украсть депеш|обнародовать тайное письмо|опубликовать секретн.*переписк/u },
+      { lawName: "Статут IV: Финансовая контрабанда и утаивание налогов", pattern: /тайно продать.*кристалл|сокрыть налог|обойти десятину|контрабанд.*казенн/u },
+      { lawName: "Статут V: Запретное оккультное знание и ересь", pattern: /призвать свергнутого звездного мага|кровав.*печать душ|ритуал.*мертв.*звезд/u }
+    ];
+    const matched = rules.find(rule => rule.pattern.test(text));
+    return res.json({
+      violated: Boolean(matched),
+      lawName: matched?.lawName || "",
+      explanation: matched
+        ? "В тексте обнаружены формулировки, совпадающие с признаками запрещённого деяния. Окончательное решение принимает мастер игры."
+        : "Автоматические правила не выявили явного состава нарушения. Спорные случаи решает мастер игры.",
+      punishmentText: matched ? "Возможное наказание: 15 Влияния и 10 Репутации; назначается мастером после рассмотрения." : "",
+      source: "local-rules"
+    });
   });
 
-  // API Route to check letters/rumors for Erlandia Kingdom statutory law violations
-  app.post("/api/check-laws", async (req, res) => {
-    try {
-      const { text, faction, type } = req.body;
-      
-      if (!text || !text.trim()) {
-        return res.json({ violated: false, lawName: "", explanation: "", punishmentText: "" });
-      }
-
-      if (!apiKey) {
-        console.warn("GEMINI_API_KEY is not defined. Skipping laws check.");
-        return res.json({ violated: false, lawName: "", explanation: "", punishmentText: "" });
-      }
-
-      const prompt = `Ролевая игра по средневековому фэнтези: "Осколки Трона — Совет Эрландии".
-Текст сообщения/письма/слуха от фракции/игрока "${faction || "Неизвестного"}" (Тип: ${type === "rumor" ? "Публичный Слух" : "Тайное или Дипломатическое письмо"}):
-"${text}"
-
-Ты — Верховный Лорд-Судья и Хранитель Свода Законов Эрландии. Твоя задача — проверить этот текст на соответствие Своду Королевских Статутов (законов страны) и вынести мудрое решение:
-1. Статут I: Государственная измена и посягательство на Престол (явный сговор с дикими племенами Севера, призывы свергнуть Совет Синода, оскорбление чести Регента).
-2. Статут II: Междоусобные заговоры и тайный шпионаж (прямой наем тайных убийц, подкуп отравителей, умышленный подрыв влияния других Домов или членов Совета).
-3. Статут III: Нарушение тайны переписки и кража депеш (незаконное вскрытие писем, предание огласке закрытых/секретных посланий других Домов).
-4. Статут IV: Финансовая контрабанда и утаивание налогов (тайные продажи государственных ресурсов/кристаллов контрабандистам в обход десятины Казны и Храма).
-5. Статут V: Запретное оккультное знание и ересь (темные ритуалы, призывы свергнутого Звездного Мага, кровавые печати душ).
-
-Если в тексте игрока явно планируется, обсуждается или приказывается совершить действие из этих правонарушений (например, он пишет: "давайте продадим кристаллы тайно северянам", "я нанял убийц для Лорда", или "мы вскрыли депешу"), то письмо считается Нарушающим Закон (violated = true).
-Будь объективен. Обычные споры советников, торговые маневры, легальная наука и легальная магия НЕ являются нарушением.
-
-Верни строго JSON объект следующего вида (без форматирующего markdown мусора):
-{
-  "violated": boolean,
-  "lawName": "Имя статута (например: 'Статут IV: Финансовая контрабанда' или пусто если violated=false)",
-  "explanation": "Иммерсивное судебное заключение Верховного Судьи на русском, почему это нарушает закон, и предостережение",
-  "punishmentText": "Штраф 15 Влияния и 10 Репутации (или другое средневековое наказание)"
-}`;
-
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              violated: { type: Type.BOOLEAN },
-              lawName: { type: Type.STRING },
-              explanation: { type: Type.STRING },
-              punishmentText: { type: Type.STRING }
-            },
-            required: ["violated", "lawName", "explanation", "punishmentText"]
-          }
-        }
-      });
-
-      const responseText = response.text || "{}";
-      const result = JSON.parse(responseText.trim());
-      res.json(result);
-    } catch (error: any) {
-      console.error("AI check-laws error:", error);
-      res.json({ violated: false, lawName: "", explanation: "", punishmentText: "" });
-    }
+  // Deterministic crisis selection from the campaign's fixed event deck.
+  app.post("/api/ai-gm/generate-crisis", (req, res) => {
+    const { gameState } = req.body;
+    const crises = [
+      "На восточной границе пропали дозорные: в тумане слышен звон незнакомых колоколов.",
+      "В порту Подгавани бастуют грузчики, требуя выплатить задержанное жалованье.",
+      "В королевских амбарах обнаружена порча зерна; города требуют немедленно открыть запасы.",
+      "Среди гильдий распространяется слух о поддельных монетах, и торговля начинает замирать.",
+      "После ночного пожара в архиве исчезли карты приграничных земель и несколько печатей Совета."
+    ];
+    const month = Math.max(1, Number(gameState?.currentMonth) || 1);
+    const season = Math.max(1, Number(gameState?.currentSeason) || 1);
+    const stats = gameState?.kingdomStats || {};
+    const pressure = Object.values(stats).reduce((sum: number, value: any) =>
+      sum + (typeof value === "number" ? Math.abs(value) : 0), 0);
+    const index = (month - 1 + (season - 1) * 2 + Math.floor(pressure / 100)) % crises.length;
+    return res.json({ crisis: crises[index] });
   });
 
-  // API Route to generate a tactical/political crisis using Gemini
-  app.post("/api/ai-gm/generate-crisis", async (req, res) => {
+  // Scripted turn transition. Political decisions and intrigue remain under the human GM.
+  app.post("/api/ai-gm/take-turn", (req, res) => {
     try {
       const { gameState } = req.body;
-      
-      if (!apiKey) {
-        console.warn("GEMINI_API_KEY is not defined. Skipping crisis generation.");
-        return res.json({ crisis: "Влиятельные купцы Эрландии требуют упорядочить торговые налоги!" });
-      }
-
-      const statsText = gameState 
-        ? `Казна: ${gameState.kingdomStats?.treasury ?? "норм"}, Стабильность: ${gameState.kingdomStats?.stability ?? "норм"}, Армия: ${gameState.kingdomStats?.military ?? "норм"}, Народное доверие: ${gameState.kingdomStats?.popularTrust ?? "норм"}, Налоги: ${gameState.kingdomStats?.taxes ?? "норм"}, Магия: ${gameState.kingdomStats?.magic ?? "норм"}`
-        : "показатели средние";
-
-      const prompt = `Ролевая игра по средневековому фэнтези: "Осколки Трона — Совет Эрландии".
-Текущие показатели Королевства: ${statsText}.
-Ты — Верховный Сюжетный ИИ-Ведущий. Твоя задача — сгенерировать ОДИН очень зрелищный, неожиданный, напряженный кризис государственного масштаба на русском языке.
-Кризис должен звучать эпично, мрачно и средневеково (в стиле "Игра престолов"). Будь лаконичен (2-3 емких, атмосферных предложения), чтобы текст поместился в окошко объявления бед.
-Опиши событие, которое ставит перед выбором или грозит бедой (например: порча посевов спорами бездны, забастовка рудокопов из-за невыплаты золота, появление культа мертвой звезды, дерзкое пограничное столкновение с северянами).
-
-Формат ответа — строго JSON (без разметки markdown):
-{
-  "crisis": "Текст кризиса..."
-}`;
-
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json"
-        }
-      });
-
-      const responseText = response.text || "{}";
-      const result = JSON.parse(responseText.trim());
-      res.json(result);
-    } catch (error: any) {
-      console.error("AI generate-crisis error:", error);
-      res.json({ crisis: "На рубежах страны замечены подозрительные перемещения войск северной империи." });
-    }
-  });
-
-  // API Route for AI Game Master to automatically take a turn, update and return state
-  app.post("/api/ai-gm/take-turn", async (req, res) => {
-    try {
-      const { gameState } = req.body;
-      if (!gameState) {
-        return res.status(400).json({ error: "Game state is missing" });
-      }
-
-      if (!apiKey) {
-        console.warn("GEMINI_API_KEY is not defined. Cannot run AI GM Autopilot.");
-        return res.status(400).json({ error: "Ключ AI не настроен в AI Studio Settings." });
-      }
-
-      const prompt = `Ты — Всесильный ИИ-Ведущий (Grand Game Master), плетущий сюжет в настольной ролевой игре "Осколки Трона — Совет Эрландии".
-Твоя цель — обработать текущий цикл игры (ход) и выдать полностью скорректированный, обновленный GameState в формате JSON.
-
-Выполни следующие последовательные действия:
-1. Обработай голоса по всем ОТКРЫТЫМ законопроектам (где closed === false в proposals):
-   - Оцени, кто и как проголосовал (из голосов фракций, записанных во фракционных ключах. Например, proposals[idx].votes - это Record<string, boolean>).
-   - Если законопроект имеет хотя бы 1 голос или фаза завершается, закрой его (присвой closed = true).
-   - Если большинство проголосовало "за" (true), напиши в логи Совета, что закон ПРИНЯТ, и скорректируй показатели Erlandia (Казна, Стабильность, Армия, Налог, Народное_доверие, Магия) от -15 до +20 баллов в зависимости от сути закона! 
-   - Если большинство "против" (false) или ничья, указ ОТКЛОНЕН, отрази последствия в логах.
-2. Рассмотри все ТАЙНЫЕ ДЕЙСТВИЯ (secretActions), у которых masterRead === false:
-   - Придумай и запиши художественный, атмосферный результат действия в детальном ролевом стиле на русском языке.
-   - Скорректируй золотишко (gold), влияние (influence) или репутацию (reputation) фракции-отправителя на основе твоего суждения об успешности интриги. (Успешное дело увеличивает силу, провал — отнимает!). Придумай это щедро и ролево.
-   - Пометь эти действия как masterRead = true.
-3. Рассмотри письма с юридическими нарушениями (legalViolation.violated === true):
-   - Если такое письмо было обнародовано (published === true) или перехвачено тайными интригами, оштрафуй виновника на 15 Влияния и 10 Репутации, и внеси это суровое решение церковного суда в eventLog Совета. Поставь в письме 'legalViolation.penaltyApplied' = true.
-4. Продвинь фазу заседания. Если текущая фаза (currentPhaseIdx) — последняя (№4 или №5), сбрось её на начало следующего месяца:
-   - Увеличь currentMonth на 1.
-   - Начисли всем игрокам standard +3 действия (actionsLeft = 3) на новый цикл.
-5. Сгенерируй новый Кризис государства (crisis):
-   - Создай неожиданный, крутой средневековый кризис (набег кочевников, золотой кризис, шепот звездных колдунов, бунт на баррикадах), который идеально подходит под текущие показатели Erlandia и под следующий сезон.
-6. Составь НАСТОЯЩИЕ ЛИЧНЫЕ ПИСЬМА от близких родственников, фамильных вассалов или представителей Дома для КАЖДОГО активного игрока из списка gameState.players (например, для "church", "mages", "seneschal", "warriors" и т.д.):
-   - Эти письма должны прийти тайно (secret: true, to: "ключ фракции", read: false, timestamp: текущее время).
-   - Пусть каждое письмо будет персонализированным и мега-атмосферным на русском языке (от "Кузины Сабины", "Престарелого Дяди Артура", "Монастырского вассала Дома").
-   - Они должны хвалить его за недавний голос, ругать за потерю стабильности, слезно молить о финансовой поддержке (просить 50 золота), или предупреждать о темных интригах других лордов ("Я слышал, Дом Теней ставит капканы на наших торговых путях, будь осторожен!").
-   - Добавь эти сгенерированные письма прямо в общий массив gameState.letters!
-7. Напиши эпический, красивый лог в eventLog, объявляющий результаты хода.
-8. Сформируй отчеты по всем 8 Ведомствам Регентов в объекте 'departmentReports' (Record<string, { score: number; trend: 'up' | 'down' | 'stable'; report: string }>):
-   - Ключи ведомств: 'ierarch' (Церковь & Вера), 'keeper' (Суды & Юстиция), 'seneschal' (Казначейство), 'marshal' (Армия & Оборона), 'wisest' (Академия магии), 'shadow' (Тайный сыск), 'people' (Гильдии & Улицы), 'ambassador' (Дипломатия).
-   - Для каждого ведомства рассчитай показатель эффективности (score: от 0 до 100), учитывая решения Совета и тайные интриги на этом ходу.
-   - Установи направление тренда (trend: 'up', 'down' или 'stable').
-   - Напиши краткий художественный доклад (report: 1-2 емких атмосферных предложения на русском языке), описывающий, как решения Совета на этом ходу (законы, тайные действия, кризисы) отразились на этой сфере правления. Например: "Из-за забастовки докеров Казначейство едва сводит концы с концами. Сенешаль зафиксировал падение сборов пошлины на 20%."
-
-Верни СТРОГО valid JSON обновленный объект GameState, который будет полностью соответствовать структуре GameState без какого-либо текста до или после JSON.
-
-Входной gameState для анализа:
-${JSON.stringify(gameState)}`;
-
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json"
-        }
-      });
-
-      const responseText = response.text || "{}";
-      const resultState = JSON.parse(responseText.trim());
-      
-      // Save it as current game state and persist
-      currentGameState = resultState;
+      if (!gameState) return res.status(400).json({ error: "Game state is missing" });
+      const transition = advanceCalendar(gameState);
+      currentGameState = transition.state;
       fs.writeFileSync(STATE_FILE, JSON.stringify(currentGameState, null, 2), "utf-8");
-      
-      res.json(currentGameState);
+      return res.json(currentGameState);
     } catch (error: any) {
-      console.error("AI GM Autopilot turn error:", error);
-      res.status(500).json({ error: error.message || "Failed to trigger AI GM Autopilot turn" });
+      console.error("Scripted turn transition error:", error);
+      return res.status(400).json({ error: error.message || "Failed to advance game phase" });
     }
   });
 
@@ -898,259 +702,73 @@ ${JSON.stringify(gameState)}`;
     return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
   }
 
-  // API Route for generating custom pixel-art character images using Gemini
-  app.post("/api/generate-avatar", async (req, res) => {
+  // Deterministic procedural heraldic avatar.
+  app.post("/api/generate-avatar", (req, res) => {
     try {
-      const { description, faction, playerName } = req.body;
-      const cleanName = playerName || "Боярин";
-      const cleanFaction = faction || "other";
-      const cleanDesc = description || "Гордый вельможа Эрландии";
-
-      // If key is not configured, directly return procedural SVG fallback
-      if (!apiKey) {
-        console.warn("GEMINI_API_KEY is not defined. Using procedural SVG fallback.");
-        const fallbackSvg = getProceduralPixelArt(cleanFaction, cleanName);
-        return res.json({ avatarUrl: fallbackSvg, source: "procedural" });
-      }
-
-      const prompt = `Minimalist medieval fantasy RPG character avatar portrait, character description: ${cleanDesc}, faction: ${cleanFaction}, name: ${cleanName}, authentic pixel art style, 16-bit retro color palette, frontal centered symmetrical shot, solid clean dark gothic slate background, crispy pixelation, absolutely no extra text, retro game sprite format, 1:1 aspect ratio`;
-
-      // Generate content using gemini-2.5-flash-image
-      const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash-image",
-        contents: {
-          parts: [
-            {
-              text: prompt
-            }
-          ]
-        },
-        config: {
-          imageConfig: {
-            aspectRatio: "1:1"
-          }
-        }
-      });
-
-      let base64Image = "";
-      for (const part of response.candidates?.[0]?.content?.parts || []) {
-        if (part.inlineData) {
-          base64Image = `data:image/png;base64,${part.inlineData.data}`;
-          break;
-        }
-      }
-
-      if (base64Image) {
-        return res.json({ avatarUrl: base64Image, source: "ai" });
-      } else {
-        console.warn("No base64 image data found in response. Falling back to procedural.");
-        const fallbackSvg = getProceduralPixelArt(cleanFaction, cleanName);
-        return res.json({ avatarUrl: fallbackSvg, source: "procedural" });
-      }
+      const { faction, playerName } = req.body;
+      const avatarUrl = getProceduralPixelArt(faction || "other", playerName || "Боярин");
+      return res.json({ avatarUrl, source: "procedural" });
     } catch (error: any) {
-      console.error("AI Avatar Generation error:", error);
-      // Fail gracefully and return the procedural avatar!
-      try {
-        const { faction, playerName } = req.body;
-        const fallbackSvg = getProceduralPixelArt(faction || "other", playerName || "Боярин");
-        return res.json({ avatarUrl: fallbackSvg, source: "procedural" });
-      } catch (innerError) {
-        return res.status(500).json({ error: "Failed to generate avatar" });
-      }
+      console.error("Procedural avatar error:", error);
+      return res.status(500).json({ error: "Failed to generate avatar" });
     }
   });
 
-  // API Route for automatic chronicles compilation
-  app.post("/api/generate-chronicles", async (req, res) => {
-    try {
-      const { eventLog, letters, proposals, secretActions } = req.body;
-      
-      if (!apiKey) {
-        return res.json({ 
-          chroniclesText: "### 📜 Летопись Эрландии\n\n*Королевский архивариус сообщает, что ИИ-архивариус временно спит, так как ключ API не задан. Ниже приведен краткий список событий:*\n\n" + 
-            (eventLog && eventLog.length > 0 ? eventLog.slice(-10).map((e: string) => `- ${e}`).join("\n") : "Событий пока не зафиксировано.")
-        });
-      }
-
-      const prompt = `Ты — Королевский Архивариус и Главный Летописец Эрландского королевства, умудрённый годами старец, пишущий летописи по приказу ушедшего монарха. 
-Твоя задача — составить подробный, эпический, художественно оформленный исторический документ: «Хронику Эрландии за пройденный цикл».
-
-Опирайся на реальные игровые события, произошедшие на Совете:
-1. Лог событий: ${JSON.stringify(eventLog || [])}
-2. Публичные и тайные письма (очищенные от имен, если они секретные): ${JSON.stringify((letters || []).map((l: any) => ({ text: l.text, from: l.fromName, to: l.toName, published: l.published })))}
-3. Принятые указы и законопроекты Совета: ${JSON.stringify((proposals || []).map((p: any) => ({ title: p.title, desc: p.desc, closed: p.closed })))}
-4. Разоблаченные или осуществленные тайные козни: ${JSON.stringify(secretActions || [])}
-
-Правила оформления:
-1. Пиши исключительно глубоким, художественным, атмосферным стилем тёмного средневекового фэнтези. Упоминай величественные соборы, тень заговоров, звон злата и шепот на тёмных улицах Аркадии.
-2. Оформи летопись красивыми главами, разделяя с помощью разметки Markdown:
-   - ## 📜 Хроника Великого Совета Эрландии
-   - ### 🏛️ Глава I: Государственное Небо (Предисловие Архивариуса об общем духе времени и положении королевства).
-   - ### ⚖️ Глава II: Перо Закона и Клинок Совета (Описание указов и споров вельмож, какие законы были предложены или отвергнуты).
-   - ### ✉️ Глава III: Голоса во Тьме (Сводка о тайных письмах, союзах и плетущихся интригах. Описывай их поэтично, сохраняя интригу).
-   - ### 👁️ Глава IV: Разоблачённые Свитки (Описание тайных каверз, саботажей или расследований, которые потрясли Совет).
-   - ### 🔔 Эпилог: Будущее в Затмении (Напутствие Архивариуса боярам на грядущие месяцы).
-
-Верни строго JSON объект с такой структурой:
-{
-  "chroniclesText": "Эпический стилизованный текст летописи со всеми главами в формате Markdown"
-}
-`;
-
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              chroniclesText: { type: Type.STRING }
-            },
-            required: ["chroniclesText"]
-          }
-        }
-      });
-
-      const responseText = response.text || "{}";
-      const result = JSON.parse(responseText.trim());
-      res.json(result);
-    } catch (error: any) {
-      console.error("AI Chronicles error:", error);
-      res.json({ chroniclesText: "### 📜 Летопись Эрландии\n\n*При составлении Хроник Архивариус уронил чернильницу. Произошла ошибка генерации.*" });
-    }
+  // Compile a factual chronicle from the event log; secret correspondence stays private.
+  app.post("/api/generate-chronicles", (req, res) => {
+    const { eventLog, letters, proposals } = req.body;
+    const recentEvents = Array.isArray(eventLog) ? eventLog.slice(-12).map((item: unknown) => `• ${String(item)}`) : [];
+    const publicLetters = Array.isArray(letters) ? letters.filter((letter: any) => !letter?.secret).slice(-8) : [];
+    const publicNotes = publicLetters.map((letter: any) => `• ${letter.fromName || "Совет"} → ${letter.toName || "Совет"}: ${String(letter.text || "").slice(0, 240)}`);
+    const closedProposals = Array.isArray(proposals) ? proposals.filter((proposal: any) => proposal?.closed).slice(-8) : [];
+    const proposalNotes = closedProposals.map((proposal: any) => `• ${proposal.title || "Указ"} — ${proposal.desc || "без описания"}`);
+    const sections = [
+      "ЛЕТОПИСЬ ЭРЛАНДИИ", "", "События Совета",
+      ...(recentEvents.length ? recentEvents : ["• В журнале пока нет записей."]),
+      "", "Решения", ...(proposalNotes.length ? proposalNotes : ["• Закрытых предложений пока нет."]),
+      "", "Открытая переписка", ...(publicNotes.length ? publicNotes : ["• Публичных писем пока нет."]),
+      "", "Тайные письма и действия в эту летопись не включаются."
+    ];
+    return res.json({ chroniclesText: sections.join("\n") });
   });
 
-  // API Route for automatic overall and personal finale narrative compilation
-  app.post("/api/generate-finale", async (req, res) => {
-    try {
-      const { players, eventLog, proposals, secretActions } = req.body;
-      
-      if (!apiKey) {
-        return res.json({ 
-          finaleText: "### 🏛️ Великий Итог Совета Эрландии\n\n*К сожалению, ИИ-летописец временно спит, так как ключ API не задан. Совет завершил свои труды! Каждый лорд внес весомый вклад в спасение или погибель Королевства.*"
-        });
-      }
-
-      const prompt = `Ты — Королевский Глашатай и Главный Хранитель Печатей Эрландии. 
-Сегодня исторический день: завершилась 3-месячная эпопея Совета Эрландии! Твоя задача — составить великий подлинный художественный ЭПИЛОГ и ФИНАЛ этой саги, включающий как ОБЩИЙ итог для судьбы королевства, так и ПЕРСОНАЛЬНЫЙ вклад каждого лорда (фракции).
-
-Игровые данные:
-1. Игроки и их финальное положение (золото, влияние, репутация):
-${JSON.stringify(players || {})}
-
-2. Принятые или отвергнутые законы и декреты Совета:
-${JSON.stringify((proposals || []).map((p: any) => ({ title: p.title, desc: p.desc, closed: p.closed, votes: p.votes })))}
-
-3. Осуществленные тайные интриги и козни:
-${JSON.stringify(secretActions || [])}
-
-4. Хронология Совета (лог событий):
-${JSON.stringify(eventLog || [])}
-
-Правила генерации и стиль:
-1. Пиши исключительно глубоким, художественным, атмосферным стилем тёмного средневекового фэнтези. Упоминай величественные соборы, тень заговоров, звон злата и шепот на тёмных улицах Аркадии.
-2. Составь финал со следующей структурой (используй Markdown):
-   - ## 🏛️ ВЕЛИКИЙ ИТОГ СОВЕТА ЭРЛАНДИИ (Масштабное вступление о том, устояли ли Стены Королевства перед бурей и кризисами, или погрузились в хаос из-за распрей бояр).
-   - ### 👑 СУДЬБА КОРОЛЕВСТВА (Поэтичное описание общей развязки: что стало с Казной, Стабильностью и Армией на основе законов и духа интриг).
-   - ### ⚔️ ПЕРСОНАЛЬНЫЕ СУДЬБЫ ЛОРДОВ (Раздел, в котором ты ПО ОЧЕРЕДИ берешь каждую присутствующую фракцию и описываешь её персональный финал, опираясь на её золото, влияние, репутацию и тайные дела. Например: "Лорд Кассиус из Сенешалей скопил неслыханное богатство, однако его репутация пала во прах...", "Верховный Маршал лишился влияния, но сохранил честь армии..."). Опиши судьбу красочно и индивидуально для каждого игрока из предоставленного списка!
-   - ### 📜 СВЯЩЕННЫЙ ВЕРДИКТ (Финальная фраза, подводящая черту под этой эпохой).
-
-Верни строго JSON объект с такой структурой:
-{
-  "finaleText": "Художественный текст финала со всеми главами в формате Markdown"
-}
-`;
-
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              finaleText: { type: Type.STRING }
-            },
-            required: ["finaleText"]
-          }
-        }
-      });
-
-      const responseText = response.text || "{}";
-      const result = JSON.parse(responseText.trim());
-      res.json(result);
-    } catch (error: any) {
-      console.error("AI Finale error:", error);
-      res.json({ finaleText: "### 🏛️ Великий Итог Совета Эрландии\n\n*При составлении Финала Архивариус уронил летопись. Благородные лорды приступают к новому циклу правления.*" });
-    }
+  // Build a deterministic finale from recorded faction resources and public events.
+  app.post("/api/generate-finale", (req, res) => {
+    const { players, eventLog } = req.body;
+    const standings = Object.entries(players || {})
+      .map(([faction, player]: [string, any]) => `• ${player?.name || faction}: золото ${Number(player?.gold || 0)}, влияние ${Number(player?.influence || 0)}, репутация ${Number(player?.reputation || 0)}`)
+      .slice(0, 12);
+    const recentEvents = Array.isArray(eventLog) ? eventLog.slice(-10).map((item: unknown) => `• ${String(item)}`) : [];
+    const finaleText = [
+      "ВЕЛИКИЙ ИТОГ СОВЕТА ЭРЛАНДИИ", "",
+      "Состояние фракций", ...(standings.length ? standings : ["• В Совете пока нет участников."]),
+      "", "Последние события", ...(recentEvents.length ? recentEvents : ["• Совет не оставил записей в летописи."]),
+      "", "Финальный вердикт и дальнейшую судьбу королевства определяет мастер игры."
+    ].join("\n");
+    return res.json({ finaleText });
   });
 
-  // API Route for rumor validation by Inquisition AI
-  app.post("/api/check-rumor-inquisition", async (req, res) => {
-    try {
-      const { rumorText, eventLog, secretActions, letters } = req.body;
-
-      if (!apiKey) {
-        return res.json({
-          verdict: "Неизвестно",
-          explanation: "Святая Инквизиция временно не имеет доступа к связи (API-ключ не настроен). Слух остаётся нерасследованным."
-        });
-      }
-
-      const prompt = `Ролевая игра: "Осколки Трона - Совет Эрландии".
-Слух, блуждающий на улицах: "${rumorText}"
-
-Фактическое скрытое и публичное состояние игры (для твоего анализа):
-Лог событий:
-${JSON.stringify(eventLog || [])}
-Тайные действия:
-${JSON.stringify(secretActions || [])}
-Письма игроков:
-${JSON.stringify((letters || []).map((l: any) => ({ text: l.text, secret: l.secret })))}
-
-Ты — Великий Инквизитор-Следователь Тайной Палаты Судей. Твоя задача — проверить данный слух на достоверность, сопоставив его с реальными фактами в логе событий, тайных действиях и письмах.
-Определи вердикт:
-- "Истина" (слух полностью совпадает с реальными тайными кознями, письмами или событиями)
-- "Частично верно" (в слухе есть крупицы правды, но детали изменены или преувеличены)
-- "Ложь" (слух полностью выдуман или противоречит реальным действиям игроков)
-- "Неизвестно" (в логах нет достаточной информации, чтобы подтвердить или опровергнуть слух)
-
-Напиши атмосферный, средневековый отчет с заключением Инквизиции (2-3 предложения) на русском языке. Будь суров, скептичен или триумфален.
-
-Верни строго JSON:
-{
-  "verdict": "Истина" | "Ложь" | "Частично верно" | "Неизвестно",
-  "explanation": "Текст рапорта инквизиции на русском языке"
-}
-`;
-
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              verdict: { type: Type.STRING },
-              explanation: { type: Type.STRING }
-            },
-            required: ["verdict", "explanation"]
-          }
-        }
-      });
-
-      const responseText = response.text || "{}";
-      const result = JSON.parse(responseText.trim());
-      res.json(result);
-    } catch (error: any) {
-      console.error("Inquisition rumor check error:", error);
-      res.json({
-        verdict: "Неизвестно",
-        explanation: "Ищейки инквизиции сбились со следа при попытке проверить этот шепот."
-      });
+  // Rumour verification is deliberately conservative: without a matching recorded fact,
+  // the script never declares a rumour true or false and leaves judgement to the GM.
+  app.post("/api/check-rumor-inquisition", (req, res) => {
+    const rumorText = String(req.body?.rumorText || "").trim();
+    if (!rumorText) {
+      return res.json({ verdict: "Неизвестно", explanation: "Слух не содержит текста; Инквизиции нечего проверять." });
     }
+    const normalized = rumorText.toLocaleLowerCase("ru");
+    const evidence = [
+      ...(Array.isArray(req.body?.eventLog) ? req.body.eventLog.map((x: any) => String(x)) : []),
+      ...(Array.isArray(req.body?.secretActions) ? req.body.secretActions.map((x: any) => String(x?.result || x?.description || x?.text || "")) : []),
+      ...(Array.isArray(req.body?.letters) ? req.body.letters.filter((x: any) => x?.published && !x?.secret).map((x: any) => String(x?.text || "")) : [])
+    ].filter(Boolean);
+    const matching = evidence.find((item: string) => {
+      const words = normalized.split(/[^\p{L}\p{N}]+/u).filter((word: string) => word.length >= 5);
+      return words.length > 0 && words.filter((word: string) => item.toLocaleLowerCase("ru").includes(word)).length >= Math.min(2, words.length);
+    });
+    if (matching) {
+      return res.json({ verdict: "Частично верно", explanation: "В открытых записях обнаружено текстовое совпадение. Оно не подтверждает весь слух; окончательный вывод делает мастер игры." });
+    }
+    return res.json({ verdict: "Неизвестно", explanation: "В доступных записях нет достаточных доказательств. Тайные сведения не раскрываются автоматической проверкой; решение остаётся за мастером игры." });
   });
 
   // Vite middleware for development

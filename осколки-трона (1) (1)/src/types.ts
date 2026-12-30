@@ -63,6 +63,9 @@ export interface SecretAction {
   details: string;
   timestamp: number;
   masterRead: boolean;
+  status?: "pending" | "approved" | "rejected";
+  reviewNote?: string;
+  reviewedAt?: number;
 }
 
 export interface Rumor {
