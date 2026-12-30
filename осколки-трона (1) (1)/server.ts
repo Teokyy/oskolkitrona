@@ -231,8 +231,7 @@ async function startServer() {
       }
 
       if (!apiKey) {
-        console.info("Offline mode: moderation is left to the game master.");
-        return res.json({ approved: true, feedback: "ИИ-цензура временно спит, так как ключ API не настроен.", penaltyGold: 0, penaltyInfluence: 0 });
+        return res.status(503).json({ error: "GEMINI_API_KEY is not configured", manualReview: true });
       }
 
       const prompt = `Ролевая игра по средневековому фэнтези: "Осколки Трона — Совет Эрландии".
@@ -277,8 +276,7 @@ async function startServer() {
       res.json(result);
     } catch (error: any) {
       console.error("AI Moderation error:", error);
-      // Fallback in case of server/API issues
-      res.json({ approved: true, feedback: "", penaltyGold: 0, penaltyInfluence: 0 });
+      res.status(502).json({ error: "AI moderation is temporarily unavailable", manualReview: true });
     }
   });
 
