@@ -37,6 +37,7 @@ import { GameState, Letter, Proposal, SecretAction, PlayerState } from "./types"
 import { advanceCalendar } from "./game-engine/calendar";
 import { castProposalVote, closeProposal, createProposal } from "./game-engine/council";
 import { canMarkLetterRead, canPublishLetter, canViewLetter } from "./game-engine/letters";
+import { getSecretActionStatus, reviewSecretAction } from "./game-engine/secret-actions";
 import FinaleView from "./components/FinaleView";
 
 const INITIAL_STATE: GameState = {
@@ -1533,6 +1534,7 @@ export default function App() {
       details: secretActionDetails.trim(),
       timestamp: Date.now(),
       masterRead: false,
+      status: "pending",
     };
 
     const updatedPlayers = { ...gameState.players };
@@ -1813,17 +1815,20 @@ export default function App() {
     addToast("Декрет Совета разослан всем членам ордена!", "success");
   };
 
-  const markSecretActionRead = (id: string) => {
-    const updated = gameState.secretActions.map((sa) => {
-      if (sa.id === id) {
-        return { ...sa, masterRead: true };
-      }
-      return sa;
-    });
-    triggerSave({
-      ...gameState,
-      secretActions: updated,
-    });
+  const reviewSecretActionGM = (id: string, decision: "approved" | "rejected") => {
+    try {
+      const updated = reviewSecretAction(gameState.secretActions, id, decision);
+      const action = gameState.secretActions.find((item) => item.id === id);
+      const label = decision === "approved" ? "одобрил" : "отклонил";
+      const newLog = logEvent(
+        `Мастер ${label} тайное действие «${action?.typeName || "операция"}» фракции ${action?.faction || "неизвестно"}.`,
+        gameState.eventLog,
+      );
+      triggerSave({ ...gameState, secretActions: updated, eventLog: newLog });
+      addToast(decision === "approved" ? "Тайное действие одобрено." : "Тайное действие отклонено.", "success");
+    } catch (error) {
+      addToast(error instanceof Error ? error.message : "Не удалось обработать операцию.", "error");
+    }
   };
 
   const deleteSecretActionGM = (id: string) => {
@@ -5116,7 +5121,7 @@ export default function App() {
                         Входящие Заговоры Бояр
                       </h3>
                     </div>
-                    {gameState.secretActions.filter((sa) => !sa.masterRead).length > 0 && (
+                    {gameState.secretActions.filter((sa) => getSecretActionStatus(sa) === "pending").length > 0 && (
                       <span className="bg-red-700 text-white font-bold font-mono text-[9px] px-1.5 py-0.5 rounded-full shadow animate-pulse">
                         {gameState.secretActions.filter((sa) => !sa.masterRead).length} НОВЫХ
                       </span>
@@ -5131,7 +5136,7 @@ export default function App() {
                         <div
                           key={action.id}
                           className={`p-3 rounded border text-xs text-left relative ${
-                            action.masterRead
+                            getSecretActionStatus(action) !== "pending"
                               ? "bg-black/25 border-gold/10 opacity-70"
                               : "bg-purple-950/20 border-purple-500/40 shadow shadow-purple-950/30"
                           }`}
@@ -5170,18 +5175,28 @@ export default function App() {
 
                           {/* Execute Actions controllers internally */}
                           <div className="mt-3 flex gap-2 border-t border-gold/5 pt-2 font-display select-none">
-                            {!action.masterRead ? (
-                              <button
-                                onClick={() => markSecretActionRead(action.id)}
-                                className="bg-purple-900 border border-purple-500 hover:bg-purple-500 text-purple-100 text-[10px] uppercase px-2.5 py-1 rounded cursor-pointer duration-150"
-                              >
-                                Рассмотрено ✓
-                              </button>
+                            {getSecretActionStatus(action) === "pending" ? (
+                              <>
+                                <button
+                                  onClick={() => reviewSecretActionGM(action.id, "approved")}
+                                  className="bg-green-950/40 border border-green-600/50 hover:bg-green-800 text-green-200 text-[10px] uppercase px-2.5 py-1 rounded cursor-pointer duration-150"
+                                >
+                                  Одобрить
+                                </button>
+                                <button
+                                  onClick={() => reviewSecretActionGM(action.id, "rejected")}
+                                  className="bg-red-950/40 border border-red-600/50 hover:bg-red-800 text-red-200 text-[10px] uppercase px-2.5 py-1 rounded cursor-pointer duration-150"
+                                >
+                                  Отклонить
+                                </button>
+                              </>
                             ) : (
-                              <span className="text-green-400 font-mono text-[10px] bg-green-950/20 border border-green-900/30 px-2 py-0.5 rounded capitalize">
-                                В архиве ✓
+                              <span className={`font-mono text-[10px] px-2 py-0.5 rounded ${getSecretActionStatus(action) === "approved" ? "text-green-400 bg-green-950/20" : "text-red-400 bg-red-950/20"}`}>
+                                {getSecretActionStatus(action) === "approved" ? "Одобрено ✓" : "Отклонено"}
+                                {action.reviewedAt ? ` · ${new Date(action.reviewedAt).toLocaleString("ru")}` : ""}
                               </span>
                             )}
+                            {action.reviewNote && <p className="w-full text-[10px] text-parchment/60 mt-1">Решение мастера: {action.reviewNote}</p>}
                             <button
                               onClick={() => deleteSecretActionGM(action.id)}
                               className="bg-black/30 border border-red-500/20 hover:border-red-500 text-red-400 text-[10px] uppercase px-2 py-1 rounded cursor-pointer duration-150 ml-auto"
