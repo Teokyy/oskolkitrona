@@ -34,6 +34,7 @@ import {
 import { FACTIONS, FACTION_FULL_DATA, SECRET_ACTIONS, PHASES, FACTION_QUESTS } from "./constants";
 import { ALL_FACTION_PROFILES } from "./profiles";
 import { GameState, Letter, Proposal, SecretAction, PlayerState } from "./types";
+import { advanceCalendar } from "./game-engine/calendar";
 import FinaleView from "./components/FinaleView";
 
 const INITIAL_STATE: GameState = {
@@ -1564,66 +1565,60 @@ export default function App() {
     addToast(`Тайное действие «${newAction.typeName}» отправлено Мастеру на рассмотрение.`, "success");
   };
 
-  // GM Panel Controls
+  // GM Panel Controls — deterministic campaign calendar (9 months).
   const advancePhase = () => {
-    let nextPhaseIdx = (gameState.currentPhaseIdx + 1) % PHASES.length;
-    let nextMonth = gameState.currentMonth;
-    let nextSeason = gameState.currentSeason;
-    let updatedPlayers = { ...gameState.players };
+    try {
+      const transition = advanceCalendar(gameState);
+      const nextState = transition.state;
+      const updatedPlayers = { ...nextState.players };
 
-    if (nextPhaseIdx === 0) {
-      if (gameState.currentMonth >= 3) {
-        // Trigger Finale State automatically instead of returning to Month 1
-        const finalLog = logEvent(`🏛️ Три месяца трудов подошли к концу! Великий собор распущен, начинается подведение итогов великой эпохи Эрландии...`, gameState.eventLog);
-        
+      if (transition.advancedMonth) {
+        Object.keys(updatedPlayers).forEach((f) => {
+          updatedPlayers[f] = {
+            ...updatedPlayers[f],
+            actionsLeft: 3,
+            votedProposals: [],
+          };
+        });
+      }
+
+      if (transition.campaignEnded) {
+        const finalLog = logEvent(
+          "🏛️ Девять месяцев завершены. Кампания подошла к финалу; мастер готовит итоговое досье.",
+          nextState.eventLog,
+        );
         triggerSave({
-          ...gameState,
+          ...nextState,
+          players: updatedPlayers,
           eventLog: finalLog,
           finale: {
             status: "writing",
             writtenBy: "master",
             content: "",
-          }
+          },
         });
-        
-        addToast("Совет завершен! Игра переходит в фазу составления Великого Финала.", "success");
+        addToast("Кампания завершена. Можно составлять Великое Досье.", "success");
         return;
       }
 
-      // Advance month
-      nextMonth += 1;
-      if (nextMonth > 3) {
-        nextMonth = 1;
-        nextSeason += 1;
-      }
-      // Reset Actions Left and proposal votes for next month
-      Object.keys(updatedPlayers).forEach((f) => {
-        updatedPlayers[f] = {
-          ...updatedPlayers[f],
-          actionsLeft: 3,
-          votedProposals: [],
-        };
-      });
+      const nextPhaseName = PHASES[nextState.currentPhaseIdx]?.name || "";
+      const newLog = logEvent(
+        transition.advancedMonth
+          ? `=== НАЧАЛО МЕСЯЦА ${nextState.currentMonth}, СЕЗОН ${nextState.currentSeason} ===`
+          : `Мастер переключил фазу на «${nextPhaseName}»`,
+        nextState.eventLog,
+      );
+      triggerSave({ ...nextState, players: updatedPlayers, eventLog: newLog });
+      addToast(
+        transition.advancedMonth
+          ? `Начался месяц ${nextState.currentMonth}, сезон ${nextState.currentSeason}`
+          : `Фаза изменена на «${nextPhaseName}»`,
+        "info",
+      );
+    } catch (error) {
+      console.error("Calendar transition failed:", error);
+      addToast("Не удалось продвинуть календарь: проверьте состояние кампании.", "error");
     }
-
-    const currentPhaseName = PHASES[gameState.currentPhaseIdx]?.name || "";
-    const nextPhaseName = PHASES[nextPhaseIdx]?.name || "";
-    const phaseAdvancedLog = nextPhaseIdx === 0
-      ? `=== НАЧАЛО МЕСЯЦА ${nextMonth}, СЕЗОН ${nextSeason} ===`
-      : `Мастер переключил фазу: ${currentPhaseName} ➔ ${nextPhaseName}`;
-
-    const newLog = logEvent(phaseAdvancedLog, gameState.eventLog);
-
-    triggerSave({
-      ...gameState,
-      currentPhaseIdx: nextPhaseIdx,
-      currentMonth: nextMonth,
-      currentSeason: nextSeason,
-      players: updatedPlayers,
-      eventLog: newLog,
-    });
-
-    addToast(`Фаза изменена на «${nextPhaseName}»`, "info");
   };
 
   const setManualPhase = (idx: number) => {
