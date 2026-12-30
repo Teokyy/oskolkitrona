@@ -3,6 +3,7 @@ import path from "path";
 import fs from "fs";
 import { createServer as createViteServer } from "vite";
 import dotenv from "dotenv";
+import { advanceCalendar } from "./src/game-engine/calendar.ts";
 
 dotenv.config();
 
@@ -281,27 +282,13 @@ async function startServer() {
     try {
       const { gameState } = req.body;
       if (!gameState) return res.status(400).json({ error: "Game state is missing" });
-      const nextState = JSON.parse(JSON.stringify(gameState));
-      const events = Array.isArray(nextState.eventLog) ? [...nextState.eventLog] : [];
-      const phaseCount = 5;
-      const currentPhase = Number.isInteger(nextState.currentPhaseIdx) ? nextState.currentPhaseIdx : 0;
-      if (currentPhase >= phaseCount - 1) {
-        nextState.currentPhaseIdx = 0;
-        nextState.currentMonth = (Number(nextState.currentMonth) || 1) + 1;
-        nextState.currentSeason = Math.floor((nextState.currentMonth - 1) / 3) + 1;
-        for (const player of Object.values(nextState.players || {}) as any[]) player.actionsLeft = 3;
-        events.push(`Завершён месяц ${nextState.currentMonth - 1}. Мастер вручную подводит итоги Совета.`);
-      } else {
-        nextState.currentPhaseIdx = currentPhase + 1;
-        events.push(`Мастер перевёл Совет в следующую фазу (${nextState.currentPhaseIdx + 1}/${phaseCount}).`);
-      }
-      nextState.eventLog = events.slice(-100);
-      currentGameState = nextState;
+      const transition = advanceCalendar(gameState);
+      currentGameState = transition.state;
       fs.writeFileSync(STATE_FILE, JSON.stringify(currentGameState, null, 2), "utf-8");
       return res.json(currentGameState);
     } catch (error: any) {
       console.error("Scripted turn transition error:", error);
-      return res.status(500).json({ error: error.message || "Failed to advance game phase" });
+      return res.status(400).json({ error: error.message || "Failed to advance game phase" });
     }
   });
 
