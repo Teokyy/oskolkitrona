@@ -8,7 +8,7 @@ import dotenv from "dotenv";
 dotenv.config();
 
 // Offline edition: gameplay never calls Gemini or any external model.
-const apiKey = process.env.GEMINI_API_KEY || "";
+const apiKey = ""; // Полностью офлайн: сервер никогда не вызывает Gemini.
 const ai = new GoogleGenAI({
   apiKey: apiKey,
   httpOptions: {
@@ -221,126 +221,51 @@ async function startServer() {
     }
   });
 
-  // API Route for dialogue & message moderation by Gemini AI
-  app.post("/api/moderate", async (req, res) => {
-    try {
-      const { contentType, content, playerName, factionName } = req.body;
-      
-      if (!content || !content.trim()) {
-        return res.json({ approved: true, feedback: "", penaltyGold: 0, penaltyInfluence: 0 });
-      }
+  // Deterministic local moderation. No external AI requests.
+  app.post("/api/moderate", (req, res) => {
+    const { content, contentType } = req.body || {};
+    const value = typeof content === "string" ? content.trim() : "";
+    if (!value) return res.json({ approved: true, feedback: "", penaltyGold: 0, penaltyInfluence: 0 });
 
-      if (!apiKey) {
-        return res.status(503).json({ error: "GEMINI_API_KEY is not configured", manualReview: true });
-      }
-
-      const prompt = `Ролевая игра по средневековому фэнтези: "Осколки Трона — Совет Эрландии".
-Игрок ${playerName} из фракции "${factionName}" отправляет следующее послание (${contentType === "letter" ? "Дипломатическое письмо" : "Тайная интрига / действие"}):
-"${content}"
-
-Ты — Суровый Великий Магистр-Инквизитор Хранителей Истины Королевства. Твоя священная обязанность — проверять все письма вельмож и тайные приказы на предмет "откровенного бреда" или нарушения ролевого этикета.
-
-Твой вердикт должен основываться на следующих правилах:
-1. Выход из роли (OOC/ООС): Использование чисто современного сленга ("лол", "кек", "го в доту", "чатгпт", "программирование", "пк", "айфон"), спама, бессмысленных наборов символов ("фывавфыа", "ааааа") — является бредом и карается!
-2. Игровые интриги, угрозы войны, требования выкупов, оскорбления персонажей в ролевом стиле, яд, предательства, шпионаж — это ОТЛИЧНЫЙ ролевой контент. Это одобряется! Одобряй любые заговоры, если они написаны в духе средневековья.
-3. Токсичность реальная (оскорбления матерей, расизм, угрозы в реальной жизни) — карается жестоко.
-
-Верни строго JSON объект с такой структурой:
-{
-  "approved": boolean (true если это атмосферный игровой текст, false если это бред, ломает атмосферу или спам),
-  "feedback": "Строка с красивым ироничным ролевым вердиктом Инквизиции на русском языке, объясняющим, почему письмо/действие заблокировано/перехвачено, либо дающая наводку",
-  "penaltyGold": integer от 15 до 40 (размер штрафа золотом за нарушение, накладывается только если approved === false),
-  "penaltyInfluence": integer от 3 до 9 (размер штрафа влиянием за нарушение, накладывается только если approved === false)
-}`;
-
-      const response = await ai.models.generateContent({
-        model: process.env.GEMINI_TEXT_MODEL || "gemini-3.8-flash",
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              approved: { type: Type.BOOLEAN },
-              feedback: { type: Type.STRING },
-              penaltyGold: { type: Type.INTEGER },
-              penaltyInfluence: { type: Type.INTEGER }
-            },
-            required: ["approved", "feedback", "penaltyGold", "penaltyInfluence"]
-          }
-        }
-      });
-
-      const responseText = response.text || "{}";
-      const result = JSON.parse(responseText.trim());
-      res.json(result);
-    } catch (error: any) {
-      console.error("AI Moderation error:", error);
-      res.status(502).json({ error: "AI moderation is temporarily unavailable", manualReview: true });
-    }
+    const compact = value.replace(/\s+/g, "");
+    const repeated = /(.)\1{7,}/u.test(compact);
+    const keyboardMash = /^[а-яёa-z0-9]{1,}$/iu.test(value) && value.length > 18 && !/[аеёиоуыэюяaeiou]/iu.test(value);
+    const oocTerms = /\b(chatgpt|openai|iphone|айфон|программирование|дота|dota|лол|кек|пк|компьютер)\b/iu;
+    const containsOoc = oocTerms.test(value);
+    const approved = value.length <= 12000 && !repeated && !keyboardMash && !containsOoc;
+    return res.json({
+      approved,
+      feedback: approved
+        ? "Инквизиция не обнаружила явного нарушения игрового этикета. Послание принято."
+        : "Послание задержано: обнаружен спам, бессмысленный набор символов или явный выход из роли. Мастер может пересмотреть решение вручную.",
+      penaltyGold: approved ? 0 : 25,
+      penaltyInfluence: approved ? 0 : 5,
+      manualReview: true,
+      source: "local-rules"
+    });
   });
 
-  // API Route to check letters/rumors for Erlandia Kingdom statutory law violations
-  app.post("/api/check-laws", async (req, res) => {
-    try {
-      const { text, faction, type } = req.body;
-      
-      if (!text || !text.trim()) {
-        return res.json({ violated: false, lawName: "", explanation: "Автоматическая проверка отключена; спорные случаи решает мастер игры.", punishmentText: "" });
-      }
-
-      if (!apiKey) {
-        console.info("Offline mode: legal decisions are left to the game master.");
-        return res.json({ violated: false, lawName: "", explanation: "", punishmentText: "" });
-      }
-
-      const prompt = `Ролевая игра по средневековому фэнтези: "Осколки Трона — Совет Эрландии".
-Текст сообщения/письма/слуха от фракции/игрока "${faction || "Неизвестного"}" (Тип: ${type === "rumor" ? "Публичный Слух" : "Тайное или Дипломатическое письмо"}):
-"${text}"
-
-Ты — Верховный Лорд-Судья и Хранитель Свода Законов Эрландии. Твоя задача — проверить этот текст на соответствие Своду Королевских Статутов (законов страны) и вынести мудрое решение:
-1. Статут I: Государственная измена и посягательство на Престол (явный сговор с дикими племенами Севера, призывы свергнуть Совет Синода, оскорбление чести Регента).
-2. Статут II: Междоусобные заговоры и тайный шпионаж (прямой наем тайных убийц, подкуп отравителей, умышленный подрыв влияния других Домов или членов Совета).
-3. Статут III: Нарушение тайны переписки и кража депеш (незаконное вскрытие писем, предание огласке закрытых/секретных посланий других Домов).
-4. Статут IV: Финансовая контрабанда и утаивание налогов (тайные продажи государственных ресурсов/кристаллов контрабандистам в обход десятины Казны и Храма).
-5. Статут V: Запретное оккультное знание и ересь (темные ритуалы, призывы свергнутого Звездного Мага, кровавые печати душ).
-
-Если в тексте игрока явно планируется, обсуждается или приказывается совершить действие из этих правонарушений (например, он пишет: "давайте продадим кристаллы тайно северянам", "я нанял убийц для Лорда", или "мы вскрыли депешу"), то письмо считается Нарушающим Закон (violated = true).
-Будь объективен. Обычные споры советников, торговые маневры, легальная наука и легальная магия НЕ являются нарушением.
-
-Верни строго JSON объект следующего вида (без форматирующего markdown мусора):
-{
-  "violated": boolean,
-  "lawName": "Имя статута (например: 'Статут IV: Финансовая контрабанда' или пусто если violated=false)",
-  "explanation": "Иммерсивное судебное заключение Верховного Судьи на русском, почему это нарушает закон, и предостережение",
-  "punishmentText": "Штраф 15 Влияния и 10 Репутации (или другое средневековое наказание)"
-}`;
-
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              violated: { type: Type.BOOLEAN },
-              lawName: { type: Type.STRING },
-              explanation: { type: Type.STRING },
-              punishmentText: { type: Type.STRING }
-            },
-            required: ["violated", "lawName", "explanation", "punishmentText"]
-          }
-        }
-      });
-
-      const responseText = response.text || "{}";
-      const result = JSON.parse(responseText.trim());
-      res.json(result);
-    } catch (error: any) {
-      console.error("AI check-laws error:", error);
-      res.json({ violated: false, lawName: "", explanation: "", punishmentText: "" });
-    }
+  // Deterministic local statutory checks. Final disputes remain with the human GM.
+  app.post("/api/check-laws", (req, res) => {
+    const raw = typeof req.body?.text === "string" ? req.body.text : "";
+    const text = raw.toLocaleLowerCase("ru-RU");
+    const rules = [
+      { lawName: "Статут I: Государственная измена и посягательство на Престол", pattern: /свергнуть совет|свержени[ея] регент|убить регент|открыть ворота враг|призвать северн.*войск/u },
+      { lawName: "Статут II: Междоусобные заговоры и тайный шпионаж", pattern: /нанять убийц|заказать убийств|подкупить отравител|отравить лорд|тайно устранить/u },
+      { lawName: "Статут III: Нарушение тайны переписки и кража депеш", pattern: /вскрыть чуж.*письм|украсть депеш|обнародовать тайное письмо|опубликовать секретн.*переписк/u },
+      { lawName: "Статут IV: Финансовая контрабанда и утаивание налогов", pattern: /тайно продать.*кристалл|сокрыть налог|обойти десятину|контрабанд.*казенн/u },
+      { lawName: "Статут V: Запретное оккультное знание и ересь", pattern: /призвать свергнутого звездного мага|кровав.*печать душ|ритуал.*мертв.*звезд/u }
+    ];
+    const matched = rules.find(rule => rule.pattern.test(text));
+    return res.json({
+      violated: Boolean(matched),
+      lawName: matched?.lawName || "",
+      explanation: matched
+        ? "В тексте обнаружены формулировки, совпадающие с признаками запрещённого деяния. Окончательное решение принимает мастер игры."
+        : "Автоматические правила не выявили явного состава нарушения. Спорные случаи решает мастер игры.",
+      punishmentText: matched ? "Возможное наказание: 15 Влияния и 10 Репутации; назначается мастером после рассмотрения." : "",
+      source: "local-rules"
+    });
   });
 
   // API Route to generate a tactical/political crisis using Gemini
