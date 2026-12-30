@@ -35,6 +35,7 @@ import { FACTIONS, FACTION_FULL_DATA, SECRET_ACTIONS, PHASES, FACTION_QUESTS } f
 import { ALL_FACTION_PROFILES } from "./profiles";
 import { GameState, Letter, Proposal, SecretAction, PlayerState } from "./types";
 import { advanceCalendar } from "./game-engine/calendar";
+import { castProposalVote, closeProposal, createProposal } from "./game-engine/council";
 import FinaleView from "./components/FinaleView";
 
 const INITIAL_STATE: GameState = {
@@ -1425,24 +1426,12 @@ export default function App() {
       return;
     }
 
-    const updatedProposals = gameState.proposals.map((p) => {
-      if (p.id === proposalId) {
-        const nextVotes = { ...(p.votes || {}), [me.faction]: inFavor };
-        return { ...p, votes: nextVotes };
-      }
-      return p;
-    });
-
-    const playerState = gameState.players[me.faction];
-    const updatedPlayers = { ...gameState.players };
-    if (playerState) {
-      const previouslyVoted = playerState.votedProposals || [];
-      if (!previouslyVoted.includes(proposalId)) {
-        updatedPlayers[me.faction] = {
-          ...playerState,
-          votedProposals: [...previouslyVoted, proposalId],
-        };
-      }
+    let voteResult: ReturnType<typeof castProposalVote>;
+    try {
+      voteResult = castProposalVote(gameState.proposals, gameState.players, me.faction, proposalId, inFavor);
+    } catch (error) {
+      addToast(error instanceof Error ? error.message : "Не удалось принять голос.", "error");
+      return;
     }
 
     const proposal = gameState.proposals.find((p) => p.id === proposalId);
@@ -1453,8 +1442,8 @@ export default function App() {
 
     triggerSave({
       ...gameState,
-      proposals: updatedProposals,
-      players: updatedPlayers,
+      proposals: voteResult.proposals,
+      players: voteResult.players,
       eventLog: newLog,
     });
 
@@ -1744,19 +1733,25 @@ export default function App() {
     e.preventDefault();
     if (!newProposalTitle.trim()) return;
 
-    const newProp: Proposal = {
-      id: "prop_" + Date.now(),
-      title: newProposalTitle.trim(),
-      desc: newProposalDesc.trim(),
-      votes: {},
-      closed: false,
-    };
+    let newProposals: Proposal[];
+    const newPropId = "prop_" + Date.now();
+    try {
+      newProposals = createProposal(gameState.proposals, {
+        id: newPropId,
+        title: newProposalTitle,
+        desc: newProposalDesc,
+      });
+    } catch (error) {
+      addToast(error instanceof Error ? error.message : "Не удалось создать предложение.", "error");
+      return;
+    }
+    const newProp = newProposals[newProposals.length - 1];
 
     const newLog = logEvent(`Вынесено на голосование новое предложение Совета: «${newProp.title}»`, gameState.eventLog);
 
     triggerSave({
       ...gameState,
-      proposals: [...gameState.proposals, newProp],
+      proposals: newProposals,
       eventLog: newLog,
     });
 
@@ -1766,18 +1761,15 @@ export default function App() {
   };
 
   const closeProposalGM = (id: string) => {
-    const closed = gameState.proposals.map((p) => {
-      if (p.id === id) {
-        return { ...p, closed: true };
-      }
-      return p;
-    });
-
     const prop = gameState.proposals.find((p) => p.id === id);
-    const votesCast = prop?.votes || {};
-    const forCount = Object.values(votesCast).filter(Boolean).length;
-    const againstCount = Object.values(votesCast).length - forCount;
-    const outcome = forCount > againstCount ? "ПРИНЯТ" : forCount < againstCount ? "ОТКЛОНЁН" : "ОТЛОЖЕН (ничья)";
+    let closeResult: ReturnType<typeof closeProposal>;
+    try {
+      closeResult = closeProposal(gameState.proposals, id);
+    } catch (error) {
+      addToast(error instanceof Error ? error.message : "Не удалось закрыть голосование.", "error");
+      return;
+    }
+    const { proposals: closed, forCount, againstCount, outcome } = closeResult;
 
     const newLog = logEvent(`Голосование закрыто по проекту «${prop?.title}». Вердикт: ${outcome} (${forCount} за, ${againstCount} против)`, gameState.eventLog);
 
