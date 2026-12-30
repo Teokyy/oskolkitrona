@@ -1258,6 +1258,10 @@ export default function App() {
         }),
       });
 
+      if (!res.ok) {
+        addToast("Инквизиция недоступна. Письмо не отправлено: попросите мастера проверить его вручную.", "error");
+        return;
+      }
       const audit = await res.json();
       if (audit && audit.approved === false) {
         const pd = gameState.players[me.faction];
@@ -1291,6 +1295,8 @@ export default function App() {
       }
     } catch (err) {
       console.error("Moderation request failed", err);
+      addToast("Не удалось проверить письмо. Оно не отправлено; обратитесь к мастеру.", "error");
+      return;
     } finally {
       setIsModerating(false);
     }
