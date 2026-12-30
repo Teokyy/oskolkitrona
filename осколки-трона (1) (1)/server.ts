@@ -8,7 +8,7 @@ import dotenv from "dotenv";
 dotenv.config();
 
 // Offline edition: gameplay never calls Gemini or any external model.
-const apiKey = "";
+const apiKey = process.env.GEMINI_API_KEY || "";
 const ai = new GoogleGenAI({
   apiKey: apiKey,
   httpOptions: {
@@ -255,7 +255,7 @@ async function startServer() {
 }`;
 
       const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash",
+        model: process.env.GEMINI_TEXT_MODEL || "gemini-3.8-flash",
         contents: prompt,
         config: {
           responseMimeType: "application/json",
@@ -279,71 +279,6 @@ async function startServer() {
       console.error("AI Moderation error:", error);
       // Fallback in case of server/API issues
       res.json({ approved: true, feedback: "", penaltyGold: 0, penaltyInfluence: 0 });
-    }
-  });
-
-  // API Route to beautify/improve draft letters into immersive medieval diplomat style
-  app.post("/api/beautify", async (req, res) => {
-    try {
-      const { text, fromFaction, toFaction } = req.body;
-      if (!text || !text.trim()) {
-        return res.json({ beautifiedText: "" });
-      }
-
-      if (!apiKey) {
-        const recipient = String(toFaction || "Совету Эрландии").trim();
-        const sender = String(fromFaction || "Советник").trim();
-        const beautifiedText = `К ${recipient},
-
-${String(text).trim()}
-
-С почтением,
-${sender}.`;
-        return res.json({ beautifiedText });
-      }
-
-      const prompt = `Ролевая игра по средневековому фэнтези: "Осколки Трона — Совет Эрландии".
-Отправитель (фракция): "${fromFaction || "Неизвестно"}"
-Получатель (фракция): "${toFaction || "Всему Совету / Мастеру"}"
-Текст заготовки (черновик игрока):
-"${text}"
-
-Ты — Высокопрофессиональный Королевский Писарь и Дипломатический Глашатай Эрландского королевства.
-Твоя задача — превратить заготовку (черновик письма), написанную вполне обычным современным или небрежным языком, в ГОРЯЧЕЕ, ИММЕРСИВНОЕ, ВЫСОКОСТИЛЬНОЕ средневековое дипломатическое послание!
-
-Правила стилизации:
-1. Письмо должно содержать величественное и изысканное приветствие, подобающее статусу получателя (например, "Его Светлости...", "Благочестивому отцу...", "Нашему верному союзнику...", "Многоуважаемым членам тайного синедриона...").
-2. Тон письма должен строго соответствовать культуре и характеру фракции-отправителя (например, Иерарх говорит с религиозным пафосом, Сенешаль — с подсчётом выгод и умом дельца, Магистр Теней — вкрадчиво, вежливо и туманно, Маршал — прямо, сурово по-военному, Народ — эмоционально и пылко, Мудрейшие — высокоэрудированно и философски).
-3. Послание должно звучать интригующе, красиво и наполнено атмосферой заговоров. Используй красивые речевые обороты, архаизмы (приемлемые, не мешающие пониманию сути), обращения, упрёки или комплименты.
-4. ОЧЕНЬ ВАЖНО: Ни в коем случае НЕ теряй суть черновика игрока! Каждое условие, предложение, угроза или договоренность из оригинального текста должны быть бережно и точно перенесены в новый текст, просто в благородной и красивой форме.
-5. Не добавляй лишних выдуманных условий (например, новых сумм денег или дат, если их нет в черновике), работай строго с тем, что написал игрок, облагораживая это.
-
-Верни строго JSON объект с такой структурой:
-{
-  "beautifiedText": "Стилизованный, чистый, готовый текст письма на русском языке"
-}`;
-
-      const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash",
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              beautifiedText: { type: Type.STRING }
-            },
-            required: ["beautifiedText"]
-          }
-        }
-      });
-
-      const responseText = response.text || "{}";
-      const result = JSON.parse(responseText.trim());
-      res.json(result);
-    } catch (error: any) {
-      console.error("AI Beautification error:", error);
-      res.json({ beautifiedText: req.body?.text || "" });
     }
   });
 
@@ -949,7 +884,7 @@ ${JSON.stringify(gameState)}`;
 
       // Generate content using gemini-2.5-flash-image
       const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash-image",
+        model: process.env.GEMINI_IMAGE_MODEL || "gemini-3.1-flash-image",
         contents: {
           parts: [
             {
