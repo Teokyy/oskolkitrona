@@ -66,9 +66,9 @@ async function startServer() {
 
   function isValidGameState(value: unknown): value is Record<string, any> {
     if (!isPlainRecord(value)) return false;
-    const requiredNumbers = ["currentPhaseIdx", "currentMonth", "currentSeason"];
-    if (requiredNumbers.some((key) => !Number.isInteger(value[key]) || value[key] < 1)) return false;
-    if (value.currentMonth > 9 || value.currentSeason > 3 || value.currentPhaseIdx > 5) return false;
+    if (!Number.isInteger(value.currentPhaseIdx) || value.currentPhaseIdx < 0 || value.currentPhaseIdx > 5) return false;
+    if (!Number.isInteger(value.currentMonth) || value.currentMonth < 1 || value.currentMonth > 9) return false;
+    if (!Number.isInteger(value.currentSeason) || value.currentSeason < 1 || value.currentSeason > 3) return false;
     if (typeof value.crisis !== "string" || value.crisis.length > 12000) return false;
     if (!isPlainRecord(value.erlandia) || !isPlainRecord(value.players)) return false;
     for (const key of ["letters", "proposals", "secretActions", "eventLog", "rumors"]) {
