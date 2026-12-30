@@ -12,3 +12,6 @@ export type { CalendarState, CalendarTransition, MonthPhase } from "./calendar";
 
 export { castProposalVote, closeProposal, createProposal } from "./council";
 export type { VoteOutcome } from "./council";
+
+export { canMarkLetterRead, canPublishLetter, canViewLetter } from "./letters";
+export type { LetterViewer } from "./letters";

@@ -36,6 +36,7 @@ import { ALL_FACTION_PROFILES } from "./profiles";
 import { GameState, Letter, Proposal, SecretAction, PlayerState } from "./types";
 import { advanceCalendar } from "./game-engine/calendar";
 import { castProposalVote, closeProposal, createProposal } from "./game-engine/council";
+import { canMarkLetterRead, canPublishLetter, canViewLetter } from "./game-engine/letters";
 import FinaleView from "./components/FinaleView";
 
 const INITIAL_STATE: GameState = {
@@ -1405,7 +1406,7 @@ export default function App() {
   };
 
   const markLetterAsRead = (letter: Letter) => {
-    if (letter.to === me?.faction && !letter.read) {
+    if (me && canMarkLetterRead(letter, { faction: me.faction, isMaster })) {
       const updated = gameState.letters.map((l) => {
         if (l.id === letter.id) {
           return { ...l, read: true };
@@ -3289,20 +3290,9 @@ export default function App() {
 
                   <div className="space-y-2.5 max-h-[500px] overflow-y-auto pr-1">
                     {(() => {
-                      const visibleLetters = gameState.letters.filter((l) => {
-                        // Master can read everything that is not a secret letter between players?
-                        // Actually, Master can read all official letters and letters sent to GM.
-                        // Let's allow GM to read everything to guide the game! 
-                        if (isMaster) return true;
-                        
-                        // Players read letters that:
-                        return (
-                          l.to === me.faction || // addressed directly to them
-                          l.official ||          // are official GM announcements
-                          l.published ||         // have been fully published/declassified
-                          l.from === me.faction  // were sent by them
-                        );
-                      }).sort((a, b) => b.timestamp - a.timestamp);
+                      const visibleLetters = gameState.letters
+                        .filter((letter) => canViewLetter(letter, { faction: me.faction, isMaster }))
+                        .sort((a, b) => b.timestamp - a.timestamp);
 
                       if (visibleLetters.length === 0) {
                         return (
@@ -5260,7 +5250,7 @@ export default function App() {
 
                 {/* Actions context on letters */}
                 <div className="flex gap-2.5 pt-2 border-t border-parchment/5 font-display select-none">
-                  {activeModalLetter.to === me.faction && !activeModalLetter.official && !activeModalLetter.published && (
+                  {me && canPublishLetter(activeModalLetter, { faction: me.faction, isMaster }) && (
                     <button
                       onClick={() => publishLetter(activeModalLetter)}
                       className="bg-gold-dark text-gold-light border border-gold/40 hover:bg-gold hover:text-ink text-xs px-3.5 py-1.5 rounded uppercase font-semibold duration-150 flex-1 cursor-pointer"
