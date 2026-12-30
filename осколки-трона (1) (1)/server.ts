@@ -12,7 +12,7 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  app.use(express.json());
+  app.use(express.json({ limit: "1mb" }));
 
   // Server-side State Persistence
   const STATE_FILE = path.join(process.cwd(), "state.json");
@@ -58,20 +58,48 @@ async function startServer() {
     console.error("Failed to load/save state.json:", err);
   }
 
-  // GET State endpoint
-  app.get("/api/state", (req, res) => {
+  // State persistence validation. This is input hardening, not user authentication.
+  function isPlainRecord(value: unknown): value is Record<string, unknown> {
+    return Boolean(value) && typeof value === "object" && !Array.isArray(value) &&
+      (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+  }
+
+  function isValidGameState(value: unknown): value is Record<string, any> {
+    if (!isPlainRecord(value)) return false;
+    const requiredNumbers = ["currentPhaseIdx", "currentMonth", "currentSeason"];
+    if (requiredNumbers.some((key) => !Number.isInteger(value[key]) || value[key] < 1)) return false;
+    if (value.currentMonth > 9 || value.currentSeason > 3 || value.currentPhaseIdx > 5) return false;
+    if (typeof value.crisis !== "string" || value.crisis.length > 12000) return false;
+    if (!isPlainRecord(value.erlandia) || !isPlainRecord(value.players)) return false;
+    for (const key of ["letters", "proposals", "secretActions", "eventLog", "rumors"]) {
+      if (!Array.isArray(value[key]) || value[key].length > 10000) return false;
+    }
+    if (value.eventLog.some((entry: unknown) => typeof entry !== "string" || entry.length > 4000)) return false;
+    return true;
+  }
+
+  // GET/POST remain unauthenticated until a server-verified identity/session is implemented.
+  // Never expose this endpoint on a public deployment with real player secrets.
+  app.get("/api/state", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     res.json(currentGameState);
   });
 
-  // POST State endpoint
   app.post("/api/state", (req, res) => {
     try {
+      if (!isValidGameState(req.body)) {
+        return res.status(400).json({ error: "Invalid game state payload" });
+      }
+      const serialized = JSON.stringify(req.body);
+      if (Buffer.byteLength(serialized, "utf8") > 1024 * 1024) {
+        return res.status(413).json({ error: "Game state exceeds 1 MB limit" });
+      }
       currentGameState = req.body;
       fs.writeFileSync(STATE_FILE, JSON.stringify(currentGameState, null, 2), "utf-8");
-      res.json({ success: true });
+      return res.json({ success: true });
     } catch (err: any) {
       console.error("Failed to save state:", err);
-      res.status(500).json({ error: "Failed to save state" });
+      return res.status(500).json({ error: "Failed to save state" });
     }
   });
 
