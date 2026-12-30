@@ -1045,7 +1045,7 @@ export default function App() {
     if (isGeneratingAvatar) return;
 
     setIsGeneratingAvatar(true);
-    addToast("🔮 Призываем эфирный ИИ-облик вашего персонажа...", "info");
+    addToast("🎨 Создаём процедурный пиксельный облик персонажа...", "info");
 
     const selectedAppearance = gameState.players[me.faction]?.selectedProfile?.appearance || FACTION_FULL_DATA[me.faction]?.appearance;
     const description = avatarDesc.trim() || selectedAppearance || "Облик вельможи";
@@ -1088,9 +1088,7 @@ export default function App() {
           };
         }
 
-        const msg = data.source === "ai" 
-          ? `Игрой соткан кастомный ИИ-портрет для ${me.name}` 
-          : `Кузница выковала пиксельный аватар для ${me.name}`;
+        const msg = `Кузница выковала пиксельный аватар для ${me.name}`;
 
         const newLog = logEvent(msg, gameState.eventLog);
 
@@ -1100,12 +1098,7 @@ export default function App() {
           eventLog: newLog,
         });
 
-        addToast(
-          data.source === "ai" 
-            ? "✨ Иллюзорный ИИ-портрет успешно сгенерирован!" 
-            : "🎨 Облик успешно выкован вручную в пиксельной кузнице!", 
-          "success"
-        );
+        addToast("🎨 Облик успешно выкован в пиксельной кузнице!", "success");
       }
     } catch (err) {
       console.error("Failed to generate avatar", err);
@@ -1181,7 +1174,7 @@ export default function App() {
     }
   };
 
-  const handleGenerateCrisisAI = async () => {
+  const handleGenerateCrisis = async () => {
     setIsGeneratingCrisis(true);
     addToast("🔮 Выбираем кризис из готового набора...", "info");
     try {
@@ -1198,14 +1191,14 @@ export default function App() {
         addToast("Не удалось сгенерировать беду.", "error");
       }
     } catch (err) {
-      console.error("Failed to generate crisis AI", err);
+      console.error("Failed to select scripted crisis", err);
       addToast("Небные духи молчат.", "error");
     } finally {
       setIsGeneratingCrisis(false);
     }
   };
 
-  const triggerAIGMAutopilot = async () => {
+  const triggerScriptedTurn = async () => {
     setIsAIGMLoading(true);
     addToast("🏛️ Мастер переводит Совет в следующую фазу...", "info");
     try {
@@ -1221,7 +1214,7 @@ export default function App() {
       setGameState(nextState);
       addToast("🔮 Ход переведён по календарю; решения по предложениям и интригам принимает мастер.", "success");
     } catch (err: any) {
-      console.error("Failed AI GM Autopilot", err);
+      console.error("Failed scripted turn transition", err);
       addToast(`Не удалось перевести Совет в следующую фазу: ${err.message || "ошибка сервера"}`, "error");
     } finally {
       setIsAIGMLoading(false);
@@ -5050,7 +5043,7 @@ export default function App() {
                           </button>
                           <button
                             type="button"
-                            onClick={handleGenerateCrisisAI}
+                            onClick={handleGenerateCrisis}
                             disabled={isGeneratingCrisis}
                             className="bg-gold-dark/20 hover:bg-gold/30 border border-gold/30 text-gold-light text-[11px] font-display uppercase tracking-wider py-1 px-2.5 rounded cursor-pointer disabled:opacity-50"
                           >
