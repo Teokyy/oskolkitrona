@@ -89,13 +89,6 @@ const ACHIEVEMENTS = [
     emoji: "✉️"
   },
   {
-    id: "beautify",
-    title: "Высший слог",
-    desc: "Ваш придворный писарь облагородил черновик до небывалого блеска.",
-    hint: "Составьте депешу по шаблону и проверьте её перед отправкой.",
-    emoji: "🔮"
-  },
-  {
     id: "censor_pass",
     title: "Милость цензора",
     desc: "Инквизитор не нашёл ереси или нелепости в вашем послании.",
@@ -241,7 +234,6 @@ export default function App() {
 
   // AI Moderation loading state
   const [isModerating, setIsModerating] = useState(false);
-  const [isBeautifying, setIsBeautifying] = useState(false);
 
   // Tutorial / Onboarding states
   const [showTutorial, setShowTutorial] = useState(() => {
@@ -1046,70 +1038,6 @@ export default function App() {
     });
 
     addToast(upvotes[me.faction] ? "Вы безмолвно кивнули слуху, подтверждая его." : "Вы отозвали своё безмолвное кивание.", "info");
-  };
-
-  const handleBeautifyLetter = async () => {
-    if (!me || !letterText.trim()) return;
-    if (isBeautifying) return;
-
-    setIsBeautifying(true);
-    addToast("🔮 Придворный писарь выправляет слог вашего послания...", "info");
-
-    try {
-      const res = await fetch("/api/beautify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: letterText.trim(),
-          fromFaction: me.faction,
-          toFaction: letterTo || "",
-        }),
-      });
-
-      const data = await res.json();
-      if (data && data.beautifiedText) {
-        setLetterText(data.beautifiedText);
-        addToast("✨ Шаблон письма применён!", "success");
-        unlockAchievement("beautify");
-      }
-    } catch (err) {
-      console.error("Failed to beautify letter", err);
-      addToast("Не удалось призвать писаря для облагораживания слога.", "error");
-    } finally {
-      setIsBeautifying(false);
-    }
-  };
-
-  const handleBeautifySecretAction = async () => {
-    if (!me || !secretActionDetails.trim() || !draftSecretActionType) return;
-    if (isBeautifying) return;
-
-    setIsBeautifying(true);
-    addToast("🔮 Оформляем текст тайного действия...", "info");
-
-    try {
-      const res = await fetch("/api/beautify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: secretActionDetails.trim(),
-          fromFaction: me.faction,
-          toFaction: "Мастер (Тайное действие: " + draftSecretActionType.name + ")",
-        }),
-      });
-
-      const data = await res.json();
-      if (data && data.beautifiedText) {
-        setSecretActionDetails(data.beautifiedText);
-        addToast("✨ Шаблон тайного действия применён!", "success");
-        unlockAchievement("beautify");
-      }
-    } catch (err) {
-      console.error("Failed to beautify secret action", err);
-      addToast("Не удалось призвать советника.", "error");
-    } finally {
-      setIsBeautifying(false);
-    }
   };
 
   const handleGenerateAvatar = async () => {
@@ -3310,23 +3238,7 @@ export default function App() {
                           Текст послания
                         </label>
                         <div className="flex gap-1.5">
-                          {letterText.trim().length > 0 && (
-                            <button
-                              id="mail-laws-check-btn-ai"
-                              type="button"
-                              onClick={checkLetterLaws}
-                              disabled={isCheckingLaws}
-                              className="text-[10px] text-amber-400 hover:text-amber-300 flex items-center gap-1 px-2.5 py-0.5 rounded border border-amber-500/20 bg-amber-500/5 hover:bg-amber-500/15 transition cursor-pointer disabled:opacity-50"
-                            >
-                              {isCheckingLaws ? (
-                                <>
-                                  <span className="animate-pulse">⏳</span> Сверка...
-                                </>
-                              ) : (
-                                <>
-                                  <span>⚖️</span> Проверить у юристов
-                                </>
-                              )}
+
                             </button>
                           )}
                           {letterText.trim().length > 0 && (
@@ -5459,23 +5371,7 @@ export default function App() {
                       <label className="block text-gold-light/80 text-[10px] uppercase font-display tracking-widest">
                         Действия лазутчиков (Опишите подробный план)
                       </label>
-                      {secretActionDetails.trim().length > 0 && (
-                        <button
-                          id="secret-beautify-btn-ai"
-                          type="button"
-                          onClick={handleBeautifySecretAction}
-                          disabled={isBeautifying}
-                          className="text-[9px] text-purple-300 hover:text-purple-100 flex items-center gap-1 px-1.5 py-0.5 rounded border border-purple-500/20 bg-purple-950/10 hover:bg-purple-950/30 transition cursor-pointer disabled:opacity-50"
-                        >
-                          {isBeautifying ? (
-                            <>
-                              <span className="animate-pulse">🔮</span> Писарь строчит...
-                            </>
-                          ) : (
-                            <>
-                              <span>🔮</span> Действие: оформить шаблоном
-                            </>
-                          )}
+
                         </button>
                       )}
                     </div>
