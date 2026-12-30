@@ -3239,25 +3239,7 @@ export default function App() {
                         </label>
                         <div className="flex gap-1.5">
 
-                          {letterText.trim().length > 0 && (
-                            <button
-                              id="mail-beautify-btn-ai"
-                              type="button"
-                              onClick={handleBeautifyLetter}
-                              disabled={isBeautifying}
-                              className="text-[10px] text-gold hover:text-gold-light flex items-center gap-1 px-2 py-0.5 rounded border border-gold/20 bg-gold/5 hover:bg-gold/15 transition cursor-pointer disabled:opacity-50"
-                            >
-                              {isBeautifying ? (
-                                <>
-                                  <span className="animate-pulse">🔮</span> Писарь строчит...
-                                </>
-                              ) : (
-                                <>
-                                  <span>🔮</span> Письмо: оформить шаблоном
-                                </>
-                              )}
-                            </button>
-                          )}
+                          
                         </div>
                       </div>
                       <textarea
