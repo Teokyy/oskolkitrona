@@ -5123,7 +5123,7 @@ export default function App() {
                     </div>
                     {gameState.secretActions.filter((sa) => getSecretActionStatus(sa) === "pending").length > 0 && (
                       <span className="bg-red-700 text-white font-bold font-mono text-[9px] px-1.5 py-0.5 rounded-full shadow animate-pulse">
-                        {gameState.secretActions.filter((sa) => !sa.masterRead).length} НОВЫХ
+                        {gameState.secretActions.filter((sa) => getSecretActionStatus(sa) === "pending").length} ОЖИДАЮТ
                       </span>
                     )}
                   </div>
