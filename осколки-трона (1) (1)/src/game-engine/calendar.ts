@@ -22,7 +22,7 @@ export interface CalendarState {
   currentPhaseIdx: number;
   currentMonth: number;
   currentSeason: number;
-  players: Record<string, { actionsLeft: number }>;
+  players: Record<string, { actionsLeft: number; votedProposals?: string[] }>;
   eventLog: string[];
   campaignCompleted?: boolean;
 }
@@ -99,6 +99,7 @@ export function advanceCalendar(state: CalendarState): CalendarTransition {
   next.currentPhaseIdx = 0;
   for (const player of Object.values(next.players ?? {})) {
     player.actionsLeft = 3;
+    if (player.votedProposals) player.votedProposals = [];
   }
   const seasonEnded = getSeasonForMonth(next.currentMonth) !== previousSeason;
   next.eventLog.push(
